@@ -174,6 +174,12 @@ button.zahnrad:hover { color: var(--text); border-color: var(--linie2); backgrou
 button.zahnrad.dia { position: absolute; top: 6px; right: 8px; z-index: 2; }
 th.zahnrad-th { position: sticky; right: 0; z-index: 3; width: 1%; padding: 2px 4px; text-align: right; cursor: default; }
 td.zahnrad-td { padding: 0; width: 1%; }
+/* Sortierbare Tabellen: Spalten so schmal wie ihr Inhalt, freier Platz landet rechts in der Zahnrad-Spalte */
+table.eng th, table.eng td { width: 1%; }
+table.eng th { min-width: 64px; }
+table.eng th.zahnrad-th, table.eng td.zahnrad-td { width: auto; min-width: 0; }
+table.eng td.name { white-space: nowrap; min-width: 0; }
+table.eng .zelle-name { display: inline-block; max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 th[draggable="true"] { cursor: grab; }
 th.zieht { opacity: .4; }
 th.ziel { box-shadow: inset 3px 0 0 var(--akzent); }

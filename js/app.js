@@ -108,9 +108,9 @@
     const kl = c => (c.z ? 'z ' : '') + (c.pc ? 'nurpc ' : '');
     const kopf = sp.map(c => `<th ${c.fest ? '' : `data-tab="${name}"`} data-id="${esc(c.id)}" ${c.fest ? '' : 'draggable="true"'} ${c.tip ? `title="${esc(c.tip)}"` : ''} class="${kl(c)}${c.id === s.id ? 'sortiert' + (s.auf ? ' auf' : '') : ''}">${c.t}</th>`).join('')
       + `<th class="zahnrad-th"><button class="zahnrad" data-spalten="${name}" title="Spalten auswählen und anordnen" aria-label="Spalten auswählen und anordnen">⚙</button></th>`;
-    const koerper = sortiert.map(r => `<tr ${opt.klick ? `class="klickbar" data-ziel="${opt.klick(r)}"` : ''}>${sp.map(c => `<td class="${kl(c)}${c.k ? c.k(r) : ''}">${c.a ? c.a(r) : esc(c.w(r))}</td>`).join('')}<td class="zahnrad-td"></td></tr>`).join('');
+    const koerper = sortiert.map(r => `<tr ${opt.klick ? `class="klickbar" data-ziel="${opt.klick(r)}"` : ''}>${sp.map(c => { const k = c.k ? c.k(r) : '', x = c.a ? c.a(r) : esc(c.w(r)); return `<td class="${kl(c)}${k}">${/(^|\s)name(\s|$)/.test(k) ? `<span class="zelle-name" title="${esc(String(c.w(r) ?? ''))}">${x}</span>` : x}</td>`; }).join('')}<td class="zahnrad-td"></td></tr>`).join('');
     const fuss = opt.fuss ? `<tfoot><tr>${sp.map((c, i) => { const f = c.fw === 'Summe' ? (i === 0 ? 'Summe' : '') : (i === 0 && !(c.fw && (c.fw.a || typeof c.fw === 'number'))) ? 'Summe' : c.fw; return `<td class="${kl(c)}${f && f.k ? f.k : ''}">${f ? (f.a ?? f) : ''}</td>`; }).join('')}<td class="zahnrad-td"></td></tr></tfoot>` : '';
-    return `<div class="tabelle-rahmen${opt.fuellen ? ' fuellen' : ''}"><table><thead><tr>${kopf}</tr></thead><tbody>${koerper}</tbody>${fuss}</table></div>`;
+    return `<div class="tabelle-rahmen${opt.fuellen ? ' fuellen' : ''}"><table class="eng"><thead><tr>${kopf}</tr></thead><tbody>${koerper}</tbody>${fuss}</table></div>`;
   }
   function tabellenVerbinden() {
     document.querySelectorAll('th[data-tab]').forEach(th => {
