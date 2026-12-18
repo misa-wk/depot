@@ -153,8 +153,17 @@
         <div class="em-liste">${l.map((c, i) => `<div class="em-zeile" data-id="${esc(c.id)}">
           <label ${c.tip ? `title="${esc(c.tip)}"` : ''}><input type="checkbox" ${c.an ? 'checked' : ''}> ${esc(c.t)}${c.pc ? ' <span class="leise klein">(PC)</span>' : ''}</label>
           <button type="button" data-hoch ${i ? '' : 'disabled'} title="nach links">▲</button><button type="button" data-runter ${i < l.length - 1 ? '' : 'disabled'} title="nach rechts">▼</button></div>`).join('')}</div>
-        <div class="em-fuss"><span class="leise klein">Tipp: Spaltenköpfe lassen sich auch ziehen.</span><button type="button" data-std>Standard</button></div>`;
-      m.querySelectorAll('.em-zeile').forEach(z => {
+        <div class="em-fuss"><span class="leise klein">Tipp: Spaltenköpfe lassen sich auch ziehen.</span><button type="button" data-std>Standard</button></div>
+        ${document.querySelector(`[data-ansicht-neu="${name}"]`) ? `<div class="em-titel">Gespeicherte Ansichten</div><div class="em-liste">${ansichten(name).map((a, i) => `<div class="em-zeile"><span>${esc(a.name)}</span><button type="button" data-weg="${i}" title="Ansicht „${esc(a.name)}“ löschen">✕</button></div>`).join('') || '<div class="leise klein">Keine – Spalten einstellen und oben „＋ Speichern“ klicken.</div>'}</div>
+          <div class="em-fuss"><span></span><button type="button" data-vorlagen title="Die mitgelieferten Ansichten wiederherstellen (eigene bleiben erhalten)">Vorlagen zurückholen</button></div>` : ''}`;
+      m.querySelectorAll('[data-weg]').forEach(b => b.onclick = () => {
+        const l = ansichten(name), a = l[+b.dataset.weg];
+        if (!confirm(`Ansicht „${a.name}“ löschen?`)) return;
+        l.splice(+b.dataset.weg, 1); ansichtenSetzen(name, l); neu();
+      });
+      const vb = m.querySelector('[data-vorlagen]');
+      if (vb) vb.onclick = () => { const l = ansichten(name); (ANSICHT_VORLAGEN[name] || []).forEach(v => { if (!l.some(a => a.name === v.name)) l.push({ ...v }); }); ansichtenSetzen(name, l); neu(); };
+      m.querySelectorAll('.em-zeile[data-id]').forEach(z => {
         const id = z.dataset.id, l2 = SPALTEN[name], i = l2.findIndex(c => c.id === id);
         z.querySelector('input').onchange = e => { spaltenSichtbar(name, id, e.target.checked); neu(); };
         z.querySelector('[data-hoch]').onclick = () => { spalteVerschieben(name, id, i - 1); neu(); };
@@ -166,6 +175,53 @@
     const m = einstellMenue(anker, 'spalten');
     zeichnen(m);
   }
+  // ---------- Gespeicherte Ansichten einer Tabelle ----------
+  // Ansicht: { name, spalten: [sichtbare Spalten-IDs in Reihenfolge], sort?: {id, auf} }. Gespeichert je Gerät (localStorage).
+  const ANSICHT_VORLAGEN = {
+    best: [
+      { name: 'Kurz', spalten: ['Wertpapier', 'Stück', 'Kurs', 'Tag', 'Wert', 'Gewinn €', 'Gewinn %', 'Anteil'], sort: { id: 'Wert', auf: false } },
+      { name: 'Zeitraum', spalten: ['Wertpapier', 'Wert', 'zrVon', 'zrZu', 'zrAb', 'zrDiv', 'zrGewinn', 'zrProz'], sort: { id: 'zrGewinn', auf: false } },
+      { name: 'Performance', spalten: ['Wertpapier', 'Kosten', 'Wert', 'Dividenden', 'realisiert', 'ergebnis', 'ergebnisProz', 'izf', 'ttwror'], sort: { id: 'ergebnis', auf: false } },
+      { name: 'Kosten & Steuern', spalten: ['Wertpapier', 'Käufe', 'Kosten', 'kaufgeb', 'abgaben', 'Dividenden', 'realisiert'], sort: { id: 'kaufgeb', auf: false } }
+    ]
+  };
+  const ansichten = name => { try { const l = JSON.parse(localStorage.getItem('depot.ansichten.' + name)); if (Array.isArray(l)) return l; } catch { } return (ANSICHT_VORLAGEN[name] || []).map(a => ({ ...a })); };
+  const ansichtenSetzen = (name, l) => localStorage.setItem('depot.ansichten.' + name, JSON.stringify(l));
+  const sichtbareIds = name => (SPALTEN[name] || []).filter(c => c.an).map(c => c.id);
+  /** Ansicht anwenden: ihre Spalten in ihrer Reihenfolge vorn und eingeblendet, alle anderen ausgeblendet dahinter */
+  function ansichtAnwenden(name, a) {
+    const alle = (SPALTEN[name] || []).map(c => c.id), sp = a.spalten.filter(id => alle.includes(id));
+    spaltenCfgSetzen(name, { reihe: sp.concat(alle.filter(id => !sp.includes(id))), an: sp, aus: alle.filter(id => !sp.includes(id)) });
+    if (a.sort) Z.sort[name] = { ...a.sort };
+  }
+  /** Knopfleiste: Standard, gespeicherte Ansichten, „＋ Speichern“. Die passende Ansicht ist hervorgehoben. */
+  function ansichtenHtml(name) {
+    const jetzt = JSON.stringify(sichtbareIds(name)), cfg = localStorage.getItem('depot.spalten.' + name);
+    const alle = (SPALTEN[name] || []).map(c => c.id);
+    const knopf = (a, i) => `<button data-ansicht="${name}" data-nr="${i}" class="${JSON.stringify(a.spalten.filter(id => alle.includes(id))) === jetzt && cfg ? 'aktiv' : ''}" title="${esc(a.spalten.map(id => ((SPALTEN[name] || []).find(c => c.id === id) || { t: id }).t).join(' · '))}">${esc(a.name)}</button>`;
+    return `<div class="zeitwahl ansichten" style="margin:0"><span class="leise klein">Ansicht</span>
+      <button data-ansicht="${name}" data-nr="std" class="${cfg ? '' : 'aktiv'}" title="Alle Standardspalten">Standard</button>${ansichten(name).map(knopf).join('')}
+      <button data-ansicht-neu="${name}" title="Die Spalten, wie sie gerade zu sehen sind (mit Sortierung), unter einem Namen speichern. Löschen über ⚙ in der Tabelle.">＋ Speichern</button></div>`;
+  }
+  function ansichtenVerbinden() {
+    document.querySelectorAll('[data-ansicht]').forEach(b => b.onclick = () => {
+      const name = b.dataset.ansicht;
+      if (b.dataset.nr === 'std') { spaltenCfgSetzen(name, null); delete Z.sort[name]; } else ansichtAnwenden(name, ansichten(name)[+b.dataset.nr]);
+      zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false;
+    });
+    document.querySelectorAll('[data-ansicht-neu]').forEach(b => b.onclick = () => {
+      const name = b.dataset.ansichtNeu, l = ansichten(name);
+      const n = (prompt('Name für diese Ansicht (aktuelle Spalten und Sortierung):') || '').trim();
+      if (!n) return;
+      const i = l.findIndex(a => a.name.toLowerCase() === n.toLowerCase());
+      if (i >= 0 && !confirm(`Die Ansicht „${l[i].name}“ gibt es schon. Überschreiben?`)) return;
+      const a = { name: n, spalten: sichtbareIds(name), sort: Z.sort[name] ? { ...Z.sort[name] } : undefined };
+      if (i >= 0) l[i] = a; else l.push(a);
+      ansichtenSetzen(name, l); ansichtAnwenden(name, a);
+      zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false;
+    });
+  }
+
   /** Schwebendes Einstellungs-Menü neben einem Knopf; schließt bei Klick daneben oder Esc */
   function einstellMenue(anker, art) {
     const alt = document.getElementById('einstellMenue'); if (alt) alt.zu();
@@ -603,7 +659,8 @@
     const zrTxt = `\n\nZeitraum: ${datumDE(zr.von)} – ${datumDE(zr.bis)} (Knöpfe oben).`;
     const fw = (k, t, tip) => `<button data-bfilter="${k}" class="${filter === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${k === 'offen' ? offen.length : k === 'zu' ? zu.size : offen.length + zu.size}</span></button>`;
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Wertpapiere</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>
-      <div class="zeitwahl" style="margin:0">${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div></div>
+      <div class="zeitwahl" style="margin:0">${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div>
+      <div id="ansichtLeiste"></div></div>
       ${zeitwahlHtml()}
       ${tabelle('best', [
         { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs && !r.geschlossen ? '<span class="marke-leise">ohne Kurs</span>' : '') + (r.geschlossen ? '<span class="marke-leise" title="Letzte Buchung: ' + datumDE(r.letzter) + '">geschlossen</span>' : ''), k: r => r.geschlossen ? 'name leise' : 'name' },
@@ -641,6 +698,8 @@
           fussZahl(zrG), { a: proz(zrBasis > 0 ? zrG / zrBasis : null), k: farbe(zrG) }, fussZahl(zrSum('wertVon')), fussZahl(zrSum('zu')), fussZahl(zrSum('ab')), fussZahl(zrSum('div')),
           { a: proz(zrKzSumme.izf), k: farbe(zrKzSumme.izf || 0) }, { a: proz(zrKzSumme.ttwror), k: farbe(zrKzSumme.ttwror || 0) }] })}
       <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Die Spalten „… im Zeitraum“ richten sich nach den Zeitraum-Knöpfen oben; die übrigen gelten seit dem Kauf. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
+    document.getElementById('ansichtLeiste').outerHTML = ansichtenHtml('best');   // erst nach der Tabelle: braucht deren Spaltenliste
+    ansichtenVerbinden();
     document.querySelectorAll('[data-bfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.bestFilter', b.dataset.bfilter); bestaende(); });
     zeitwahlVerbinden(); tabellenVerbinden();
   }
