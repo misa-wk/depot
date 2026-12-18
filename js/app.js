@@ -600,15 +600,15 @@
           <div class="karte"><table class="dash-tab"><thead><tr><th></th><th class="z">Wert</th><th class="z">Anteil</th></tr></thead><tbody>
           ${auf.teile.map(x => `<tr ${x.wp ? `class="klickbar" data-ziel="#wp/${x.wp}"` : ''}><td class="name"><i class="kl-punkt" style="background:${x.farbe}"></i>${esc(x.name)}</td><td class="z">${eur(x.wert)}</td><td class="z">${proz(x.wert / summe, false)}</td></tr>`).join('')}
           </tbody></table>${tx.length ? '' : '<p class="leise klein">Tipp: Unter „Klassifizierung“ lassen sich Anlagekategorien und Regionen aus Portfolio Performance übernehmen.</p>'}</div></div>
-        <div><h2 class="zeile-h">Letzte Aktivitäten <a href="#buchungen" class="mehr">Alle Buchungen →</a></h2>
-          <div class="karte dash-liste"><table class="dash-tab"><tbody>
-          ${akt.map(b => `<tr ${b.wp ? `class="klickbar" data-ziel="#wp/${b.wp}"` : ''}><td class="name"><div>${esc(b.wp ? wpName(b.wp) : ((Z.daten.konten.find(k => k.id === b.konto) || {}).name || ''))}</div><div class="leise klein">${datumDE(b.datum)}</div></td>
-            <td class="z"><span class="art-marke">${esc(ARTNAME[b.art] || b.art)}</span><div>${eur(b.betrag)}</div></td></tr>`).join('')}
-          </tbody></table></div></div>
         <div><h2 class="zeile-h">Top Mover <span class="zeitwahl mini"><button data-mover="gewinner" class="${mover === 'gewinner' ? 'aktiv' : ''}">Gewinner</button><button data-mover="verlierer" class="${mover === 'verlierer' ? 'aktiv' : ''}">Verlierer</button></span><a href="#bestaende" class="mehr">Alle →</a></h2>
           <div class="karte dash-liste"><table class="dash-tab"><tbody>
           ${top.map(w => `<tr class="klickbar" data-ziel="#wp/${w.wp}"><td class="name"><div>${esc(wpName(w.wp))}</div><div class="leise klein">${eur(w.wertBis)}</div></td>
             <td class="z"><span class="badge ${farbe(w.gewinn)}">${proz(w.prozent)}</span><div class="${farbe(w.gewinn)}">${eur(w.gewinn, true)}</div></td></tr>`).join('') || '<tr><td class="leise">Keine Daten im Zeitraum.</td></tr>'}
+          </tbody></table></div></div>
+        <div><h2 class="zeile-h">Letzte Aktivitäten <a href="#buchungen" class="mehr">Alle Buchungen →</a></h2>
+          <div class="karte dash-liste"><table class="dash-tab"><tbody>
+          ${akt.map(b => `<tr ${b.wp ? `class="klickbar" data-ziel="#wp/${b.wp}"` : ''}><td class="name"><div>${esc(b.wp ? wpName(b.wp) : ((Z.daten.konten.find(k => k.id === b.konto) || {}).name || ''))}</div><div class="leise klein">${datumDE(b.datum)}</div></td>
+            <td class="z"><span class="art-marke">${esc(ARTNAME[b.art] || b.art)}</span><div>${eur(b.betrag)}</div></td></tr>`).join('')}
           </tbody></table></div></div>
       </div>`;
     const kl = $('#dashKlasse'); if (kl) kl.onchange = () => { localStorage.setItem('depot.dashKlasse', kl.value); uebersicht(); };
@@ -1009,10 +1009,13 @@
     const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span>
-        <button id="pdfKnopf" class="haupt" style="margin-left:auto">PDF importieren …</button></div>
+        ${downloadsMoeglich() ? `<button id="dlKnopf" style="margin-left:auto" title="Bank-PDFs aus deinem Download-Ordner lesen und buchen; danach umbenannt im OneDrive ablegen und aus Downloads löschen. Rechtsklick: anderen Ordner wählen.">PDFs aus Downloads</button>` : ''}
+        <button id="pdfKnopf" class="haupt" style="${downloadsMoeglich() ? '' : 'margin-left:auto'}">PDF importieren …</button></div>
       ${buchungenTabelle('buch', liste, true, true, true)}`;
     $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
     $('#pdfKnopf').onclick = () => pdfWahl.click();
+    const dk = $('#dlKnopf');
+    if (dk) { dk.onclick = () => downloadsEinlesen(false).catch(fehlerZeigen); dk.oncontextmenu = e => { e.preventDefault(); downloadsEinlesen(true).catch(fehlerZeigen); }; }
     zeitwahlVerbinden(); tabellenVerbinden(); buchungAktionenVerbinden();
   }
 
@@ -1021,7 +1024,7 @@
   pdfWahl.type = 'file'; pdfWahl.accept = 'application/pdf,.pdf'; pdfWahl.multiple = true;
   pdfWahl.onchange = () => { const f = [...pdfWahl.files]; pdfWahl.value = ''; if (f.length) pdfLesen(f); };
   let imp = null;   // { erg: [Ergebnis je Datei], zeilen: [{ r, p, wp, depot, dublette, an }] }
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.testPdfLesen = (...a) => pdfLesen(...a);   // nur Testserver
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { window.testPdfLesen = (...a) => pdfLesen(...a); window.testImport = { imp: () => imp, ablegen: i => belegeAblegen(i), geteilt: () => geteiltEinlesen() }; }   // nur Testserver
   const ARTGRUPPE = a => a === 'einlieferung' ? 'kauf' : a === 'auslieferung' ? 'verkauf' : a;
   function wpFinden(p) {
     const l = Z.daten.wertpapiere;
@@ -1055,11 +1058,15 @@
     b = alle.find(b => passt(b) && tage(b) <= 4);
     return b ? { b, sicher: false } : null;
   }
-  async function pdfLesen(dateien) {
+  /**
+   * PDFs lesen und zur Prüfung zeigen. opt.downloads: Ordner-Griff (PC) – erledigte PDFs werden dort gelöscht.
+   * opt.geteilt: kam über „Teilen“ (Handy).
+   */
+  async function pdfLesen(dateien, opt = {}) {
     const status = n => { inhalt().innerHTML = `<p class="laden">PDFs werden gelesen … ${n} von ${dateien.length}</p>`; };
     status(0);
     const erg = [];
-    for (const f of dateien) { erg.push(await PdfImport.lesen(f)); status(erg.length); }
+    for (const f of dateien) { const r = await PdfImport.lesen(f); r.f = f; erg.push(r); status(erg.length); }
     const zeilen = [], schon = [];
     for (const r of erg) for (const p of r.posten) {
       const wp = wpFinden(p);
@@ -1071,13 +1078,77 @@
       schon.push({ wp: wp && wp.id, art: p.art, datum: p.datum, stueck: p.stueck, betrag: p.betrag, depot, notiz: p.referenz || '', quelle: r.datei });
     }
     zeilen.sort((a, b) => (b.p.datum + b.p.zeit).localeCompare(a.p.datum + a.p.zeit));
-    imp = { erg, zeilen };
+    imp = { erg, zeilen, downloads: opt.downloads || null, ablegen: belegeMoeglich() };
     if (location.hash === '#import') zeigen(); else location.hash = '#import';
+  }
+
+  // ---------- Belege: Bank-PDFs umbenennen und im OneDrive ablegen ----------
+  const belegeMoeglich = () => !!(Z.profil && Z.profil.quelle === 'onedrive');
+  const dateiSicher = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  /** „Kauf 2026-12-18 TESLA.pdf“ in „<Bestand>/Belege/<Depot>/Orderabrechnungen“ bzw. „…/Erträge“ */
+  function belegZiel(r, zs) {
+    const z = zs[0], p = z.p;
+    const dep = z.depot.startsWith('neu:') ? z.depot.slice(4) : (Z.daten.depots.find(d => d.id === z.depot) || {}).name || r.bank || 'Depot';
+    const name = (z.wp ? z.wp.name : p.name) || p.isin || p.krypto || '';
+    const weitere = zs.length > 1 ? ` (+${zs.length - 1})` : '';
+    const art = (ARTNAME[p.art] || p.art).replace(/^./, c => c.toUpperCase());
+    const ordner = p.art === 'dividende' ? 'Erträge' : 'Orderabrechnungen';
+    return { pfad: `${Z.profil.ordner}/Belege/${dateiSicher(dep)}/${ordner}`, datei: `${dateiSicher(`${art} ${p.datum} ${name}${weitere}`)}.pdf`, anzeige: `Belege\\${dateiSicher(dep)}\\${ordner}` };
+  }
+  /** Erledigte PDFs (jede Buchung übernommen oder sicher schon vorhanden) ablegen und ggf. aus Downloads löschen */
+  async function belegeAblegen(i) {
+    const erledigt = i.erg.filter(r => { const zs = i.zeilen.filter(z => z.r === r); return zs.length && zs.every(z => z.an || (z.dublette && z.dublette.sicher)); });
+    let abgelegt = 0, geloescht = 0; const fehler = [];
+    for (const r of erledigt) {
+      try {
+        const ziel = belegZiel(r, i.zeilen.filter(z => z.r === r));
+        await OneDrive.ablegen(`${ziel.pfad}/${ziel.datei}`, new Uint8Array(await r.f.arrayBuffer()));
+        abgelegt++;
+        if (i.downloads && r.f.dlName) { await i.downloads.removeEntry(r.f.dlName); geloescht++; }
+      } catch (e) { fehler.push(r.datei + ': ' + (e.message || e)); }
+    }
+    return { abgelegt, geloescht, fehler, offen: i.erg.filter(r => r.posten.length).length - erledigt.length };
+  }
+
+  // ---------- Handy: über „Teilen“ an die App geschickte PDFs ----------
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Teilen weiter */ });
+  /** Nach dem Laden: liegen geteilte PDFs im Cache? Dann einlesen (true) */
+  async function geteiltEinlesen() {
+    if (!new URLSearchParams(location.search).has('geteilt') || !('caches' in window)) return false;
+    history.replaceState(null, '', location.pathname + '#import');
+    const c = await caches.open('geteilt'), dateien = [];
+    for (const req of await c.keys()) { const r = await c.match(req); const b = await r.blob(); dateien.push(new File([b], decodeURIComponent(req.url.split('/').pop()), { type: b.type || 'application/pdf' })); }
+    await caches.delete('geteilt');
+    if (!dateien.length) { location.hash = '#buchungen'; return false; }
+    await pdfLesen(dateien, { geteilt: true });
+    return true;
+  }
+
+  // ---------- PC: PDFs aus dem Download-Ordner ----------
+  const griffDb = () => new Promise((ok, nein) => { const q = indexedDB.open('depot-griffe', 1); q.onupgradeneeded = () => q.result.createObjectStore('g'); q.onsuccess = () => ok(q.result); q.onerror = () => nein(q.error); });
+  const griff = async (k, v) => { const db = await griffDb(); return new Promise((ok, nein) => { const t = db.transaction('g', v === undefined ? 'readonly' : 'readwrite'), s = t.objectStore('g');
+    const q = v === undefined ? s.get(k) : v === null ? s.delete(k) : s.put(v, k); q.onsuccess = () => ok(q.result); q.onerror = () => nein(q.error); }); };
+  const downloadsMoeglich = () => 'showDirectoryPicker' in window && !matchMedia('(pointer: coarse)').matches;
+  async function downloadsEinlesen(neuWaehlen) {
+    let dir = neuWaehlen ? null : await griff('downloads').catch(() => null);
+    if (dir && (await dir.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await dir.requestPermission({ mode: 'readwrite' })) !== 'granted') dir = null;
+    if (!dir) {
+      if (!neuWaehlen && !confirm('Bitte im nächsten Fenster einmalig deinen Download-Ordner auswählen und den Zugriff erlauben.\n\nDie App liest dort nur PDFs von Banken und löscht sie, nachdem sie gebucht und im OneDrive abgelegt sind.')) return;
+      try { dir = await window.showDirectoryPicker({ id: 'depot-downloads', mode: 'readwrite', startIn: 'downloads' }); } catch (e) { return; }
+      await griff('downloads', dir);
+    }
+    const dateien = [];
+    for await (const [name, h] of dir.entries()) if (h.kind === 'file' && /\.pdf$/i.test(name)) { const f = await h.getFile(); f.dlName = name; dateien.push(f); }
+    if (!dateien.length) { meldung(`Im Ordner „${dir.name}“ liegen keine PDFs.`); return; }
+    dateien.sort((a, b) => b.lastModified - a.lastModified);
+    await pdfLesen(dateien, { downloads: dir });
   }
   function importAnsicht() {
     if (!imp) { location.hash = '#buchungen'; return; }
     const { erg, zeilen } = imp;
-    const ohne = erg.filter(r => !r.posten.length);
+    // aus Downloads: fremde PDFs (keine Bank) nur zählen, nicht einzeln auflisten
+    const fremd = imp.downloads ? erg.filter(r => !r.bank && !r.posten.length) : [];
+    const ohne = erg.filter(r => !r.posten.length && !fremd.includes(r));
     const banken = [...new Set(erg.filter(r => r.bank).map(r => r.bank))];
     const depotWahl = (z, i) => `<select data-idep="${i}"><option value="">– Depot wählen –</option>${Z.daten.depots.filter(d => !d.inaktiv || d.id === z.depot).map(d => `<option value="${d.id}" ${d.id === z.depot ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
       ${z.r.bank ? `<option value="neu:${esc(z.r.bank)}" ${z.depot === 'neu:' + z.r.bank ? 'selected' : ''}>Neues Depot „${esc(z.r.bank)}“</option>` : ''}</select>`;
@@ -1086,7 +1157,9 @@
       : !z.vollst ? '<span class="minus">unvollständig</span>' : '<span class="plus">neu</span>';
     inhalt().innerHTML = `<h1>PDF-Import</h1>
       <p class="leise">${erg.length} Datei${erg.length === 1 ? '' : 'en'} gelesen${banken.length ? ' (' + banken.map(esc).join(', ') + ')' : ''} · ${zeilen.length} Buchungen erkannt · ${zeilen.filter(z => z.dublette && z.dublette.sicher).length} davon schon vorhanden${zeilen.some(z => z.dublette && !z.dublette.sicher) ? ', ' + zeilen.filter(z => z.dublette && !z.dublette.sicher).length + ' evtl. vorhanden (bitte prüfen)' : ''}.
-        Angehakte Buchungen kommen in den Bestand „${esc(Z.profil.name)}“.</p>
+        Angehakte Buchungen kommen in den Bestand „${esc(Z.profil.name)}“.${fremd.length ? ` ${fremd.length} andere PDFs im Ordner (keine Bankabrechnung) bleiben unberührt.` : ''}</p>
+      ${belegeMoeglich() && zeilen.length ? `<label class="klein" style="display:block;margin:4px 0 10px" title="Jede PDF, deren Buchungen übernommen oder schon vorhanden sind, wird umbenannt (z. B. „Kauf 2026-12-18 TESLA.pdf“) und im OneDrive unter Apps\\Depot\\${esc(Z.profil.ordner)}\\Belege\\<Depot>\\Orderabrechnungen bzw. \\Erträge gespeichert.">
+        <input type="checkbox" id="impAblegen" ${imp.ablegen ? 'checked' : ''}> PDFs umbenennen und im OneDrive ablegen (Apps\\Depot\\…\\Belege)${imp.downloads ? ' und danach aus dem Download-Ordner löschen' : ''}</label>` : ''}
       ${ohne.length ? `<div class="warnung"><b>Nicht übernommen:</b><br>${ohne.map(r => esc(r.datei) + ' – ' + esc(r.fehler)).join('<br>')}</div>` : ''}
       ${zeilen.length ? `<div class="zeile"><button id="impAlle">Alle neuen anhaken</button><button id="impKeine">Keine</button>
         <button id="impLos" class="haupt" style="margin-left:auto"></button><button id="impWeg">Abbrechen</button></div>
@@ -1097,8 +1170,12 @@
         <td class="z">${z.p.stueck ? stk(z.p.stueck) : ''}</td><td class="z">${eur(z.p.betrag)}</td><td class="z nurpc">${z.p.gebuehren ? eur(z.p.gebuehren) : ''}</td><td class="z nurpc">${z.p.steuern ? eur(z.p.steuern) : ''}</td>
         <td>${depotWahl(z, i)}</td><td>${status(z)}</td><td class="nurpc leise klein">${esc(z.r.datei.replace(/^.*[\\/]/, ''))}</td></tr>`).join('')}
       </tbody></table></div>` : '<p><button id="impWeg">Zurück</button></p>'}`;
-    const knopf = () => { const n = zeilen.filter(z => z.an).length; if ($('#impLos')) { $('#impLos').textContent = `${n} Buchung${n === 1 ? '' : 'en'} übernehmen`; $('#impLos').disabled = !n; } };
+    const knopf = () => {
+      const n = zeilen.filter(z => z.an).length, nurAblegen = !n && imp.ablegen && zeilen.some(z => z.dublette && z.dublette.sicher);
+      if ($('#impLos')) { $('#impLos').textContent = nurAblegen ? 'Nur PDFs ablegen' : `${n} Buchung${n === 1 ? '' : 'en'} übernehmen`; $('#impLos').disabled = !n && !nurAblegen; }
+    };
     knopf();
+    if ($('#impAblegen')) $('#impAblegen').onchange = e => { imp.ablegen = e.target.checked; knopf(); };
     document.querySelectorAll('[data-ian]').forEach(c => c.onchange = () => { zeilen[c.dataset.ian].an = c.checked; knopf(); });
     document.querySelectorAll('[data-idep]').forEach(s => s.onchange = () => { zeilen[s.dataset.idep].depot = s.value; });
     if ($('#impAlle')) $('#impAlle').onclick = () => { zeilen.forEach(z => z.an = z.vollst && !z.dublette); importAnsicht(); };
@@ -1108,6 +1185,7 @@
   }
   async function importUebernehmen() {
     const wahl = imp.zeilen.filter(z => z.an);
+    if (imp.ablegen && imp.zeilen.some(z => z.dublette && z.dublette.sicher && !z.depot)) { meldung('Bitte auch für die schon vorhandenen Buchungen ein Depot wählen (für den Ablageordner).'); return; }
     if (wahl.some(z => !z.depot)) { meldung('Bitte für jede angehakte Buchung ein Depot wählen.'); return; }
     const d = Z.daten, neuWp = new Map(), neuDep = new Map();
     for (const z of wahl) {
@@ -1138,10 +1216,19 @@
     }
     d.buchungen.sort((a, b) => (a.datum + a.zeit).localeCompare(b.datum + b.zeit));
     $('#impLos').disabled = true; $('#impLos').textContent = 'Wird gespeichert …';
+    const i = imp;
     try {
-      await Ablage.speichern(Z.profil, d);
-      datenSetzen(d); imp = null;
-      meldung(`${wahl.length} Buchung${wahl.length === 1 ? '' : 'en'} übernommen` + (neuWp.size ? `, ${neuWp.size} neue Wertpapiere` : '') + '.');
+      if (wahl.length) { await Ablage.speichern(Z.profil, d); datenSetzen(d); }
+      let text = wahl.length ? `${wahl.length} Buchung${wahl.length === 1 ? '' : 'en'} übernommen` + (neuWp.size ? `, ${neuWp.size} neue Wertpapiere` : '') + '.' : '';
+      if (i.ablegen && belegeMoeglich()) {
+        $('#impLos').textContent = 'PDFs werden abgelegt …';
+        const a = await belegeAblegen(i);
+        text += ` ${a.abgelegt} PDF${a.abgelegt === 1 ? '' : 's'} im OneDrive abgelegt` + (i.downloads ? `, ${a.geloescht} aus Downloads gelöscht` : '') + '.'
+          + (a.offen ? ` ${a.offen} PDF${a.offen === 1 ? '' : 's'} mit nicht übernommenen Buchungen ${i.downloads ? 'bleiben im Download-Ordner' : 'nicht abgelegt'}.` : '');
+        if (a.fehler.length) alert('Nicht abgelegt:\n\n' + a.fehler.join('\n'));
+      }
+      imp = null;
+      meldung(text.trim());
       location.hash = '#buchungen';
       if (neuWp.size) kurseAktualisieren(true);
     } catch (e) { fehlerZeigen(e); start(); }
@@ -1493,7 +1580,7 @@
       if (nr !== startNr) return;
       Z.offline = !!r.offline; kopfZeigen();
       if (r.neu || !Z.daten) { datenSetzen(r.daten); $('#hauptnav').hidden = false; zeigen(); if (kopie && r.neu) meldung('Neuer Stand aus OneDrive geladen.'); }
-      kurseWennAlt();
+      if (!(await geteiltEinlesen())) kurseWennAlt();
     } catch (e) {
       if (nr !== startNr) return;
       if (e.name === 'AnmeldungFehler') { anmeldeseite('Die Anmeldung ist abgelaufen. Bitte erneut anmelden.'); return; }

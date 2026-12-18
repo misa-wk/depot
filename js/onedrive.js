@@ -190,6 +190,11 @@
       const j = await pruefen(r, 'Speichern fehlgeschlagen').json();
       return j.cTag;
     },
-    sichern, sicherungen
+    sichern, sicherungen,
+    /** Beleg (PDF) ablegen; gibt es den Namen schon, hängt OneDrive „ 1“ usw. an. Ergebnis: tatsächlicher Dateiname */
+    async ablegen(p, bytes, typ = 'application/pdf') {
+      const r = await graph(pfad(p) + ':/content?@microsoft.graph.conflictBehavior=rename', { method: 'PUT', body: bytes, headers: { 'Content-Type': typ } });
+      return (await pruefen(r, `„${p.split('/').pop()}“ konnte nicht abgelegt werden`).json()).name;
+    }
   };
 })(window);
