@@ -471,7 +471,8 @@
     const top = zrListe.slice().sort((a, b) => mover === 'gewinner' ? b.prozent - a.prozent : a.prozent - b.prozent).slice(0, 6);
     // Letzte Aktivitäten
     const akt = Z.daten.buchungen.filter(b => b.wp && (!df || !b.depot || df.includes(b.depot))).slice(-7).reverse();
-    // Einfache Rendite über die Zeit: (Gewinn bis zum Tag) ÷ (Wert am Anfang + Käufe bis zum Tag)
+    // Rendite auf eingesetztes Geld: Gewinn ÷ höchstes eigenes Geld im Depot (Saldo: Wert am Anfang + Käufe − Verkäufe, laufend).
+    // Wiederangelegte Verkaufserlöse zählen so nicht doppelt.
     const flussTage = [];
     for (const b of Z.daten.buchungen) {
       if (!b.wp || b.datum < zr.von || b.datum > zr.bis || (df && !df.includes(b.depot))) continue;
@@ -480,15 +481,18 @@
     }
     dr.ertraege.forEach(x => { if (x.datum >= zr.von && x.datum <= zr.bis && (df ? x.depot && df.includes(x.depot) : true)) flussTage.push({ datum: x.datum, ert: x.betrag }); });
     flussTage.sort((a, b) => a.datum.localeCompare(b.datum));
-    const einfach = []; { let i = 0, zu = 0, ab = 0, ert = 0;
-      for (const p of punkte) { while (i < flussTage.length && flussTage[i].datum <= p.datum) { const f = flussTage[i++]; zu += f.zu || 0; ab += f.ab || 0; ert += f.ert || 0; }
-        const basis = e.wertVon + zu; einfach.push({ datum: p.datum, wert: basis > 0 ? (p.wert - e.wertVon - zu + ab + ert) / basis : 0 }); } }
+    const einfach = []; let maxKapital = e.wertVon; { let i = 0, zu = 0, ab = 0, ert = 0;
+      for (const p of punkte) { while (i < flussTage.length && flussTage[i].datum <= p.datum) { const f = flussTage[i++]; zu += f.zu || 0; ab += f.ab || 0; ert += f.ert || 0; maxKapital = Math.max(maxKapital, e.wertVon + zu - ab); }
+        einfach.push({ datum: p.datum, wert: maxKapital > 0 ? (p.wert - e.wertVon - zu + ab + ert) / maxKapital : 0 }); }
+      for (; i < flussTage.length; i++) { const f = flussTage[i]; zu += f.zu || 0; ab += f.ab || 0; maxKapital = Math.max(maxKapital, e.wertVon + zu - ab); } }
+    const renditeGeld = maxKapital > 0 ? e.gewinn / maxKapital : null;
     const perfArt = localStorage.getItem('depot.dashPerf') === 'einfach' ? 'einfach' : 'ttwror';
     const tw = Z.zeit.art === '1t' ? tagesWerte(lose) : null;
     const paOk = kz.tage >= 90, paTxt = paOk ? '' : '\n\nErst ab 3 Monaten Zeitraum angezeigt – kürzere Zeiträume auf ein Jahr hochzurechnen ergibt keine sinnvolle Zahl.';   // 1 Tag: Verlauf über den Tag statt Tageswerte
     const DT = {
       gewinn: 'Gewinn im Zeitraum: Kursänderung plus Dividenden, abzüglich Steuern/Gebühren je Wertpapier. Käufe und Verkäufe verfälschen die Zahl nicht.\nNach Steuern: Dividenden und Verkaufserlöse sind netto gebucht.',
-      rendite: 'Rendite im Zeitraum: Gewinn im Zeitraum in Prozent vom eingesetzten Kapital (Wert am Anfang plus Käufe im Zeitraum) – insgesamt, nicht pro Jahr.\nEinfach zu verstehen, aber große Käufe mitten im Zeitraum drücken die Prozentzahl. Dafür gibt es die TTWROR.',
+      rendite: 'Rendite auf eingesetztes Geld: Gewinn im Zeitraum in Prozent vom höchsten eigenen Geld, das gleichzeitig im Depot steckte – insgesamt, nicht pro Jahr.\nWiederangelegte Verkaufserlöse zählen dabei nicht als neues Geld.\nWie gut sich das Geld pro Jahr verzinst hat, zeigt der IZF.',
+      kapital: 'Höchstes eigenes Geld, das im Zeitraum gleichzeitig im Depot steckte: Wert am Anfang plus Käufe minus Verkäufe, an seinem höchsten Stand.\nVerkaufserlöse, die wieder angelegt wurden, zählen nicht doppelt.',
       kurs: 'Kursgewinn: Wertänderung der Wertpapiere im Zeitraum, Käufe und Verkäufe herausgerechnet. Gewinne/Verluste aus Verkäufen sind enthalten (Verkaufserlös netto, also nach Steuern). Ohne Dividenden.',
       div: 'Im Zeitraum erhaltene Ausschüttungen – netto, also nach Abzug der Steuern (so wie sie gutgeschrieben wurden).',
       real: 'Realisiert: Gewinne/Verluste aus Verkäufen im Zeitraum – Verkaufserlös minus Kaufwert der verkauften Stücke.\nNach Steuern und Gebühren: Der Erlös ist der Betrag, der gutgeschrieben wurde (nach Abzug von Gebühren und einbehaltener Steuer); der Kaufwert enthält die Kaufgebühren.',
@@ -514,7 +518,7 @@
         </div>
         <div class="dash-kennzahlen">
           ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), DT.gewinn)}
-          ${kenn('Rendite im Zeitraum', proz(e.prozent), farbe(e.gewinn), DT.rendite)}
+          ${kenn('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}
           ${kenn('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}
           ${kenn('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}
           ${kenn('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}
@@ -526,14 +530,14 @@
       </div>
       <div class="dash-zwei">
         <div><h2>Wertentwicklung${tw ? ' <span class="leise klein">heute</span>' : ''}</h2><div class="karte diagramm">${tw ? (tw.laedt ? '<p class="leise">Tagesverlauf wird geladen …</p>' : tagesDiagramm(tw.pp, tw.basis, { hinweis: tw.hinweis })) : diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div></div>
-        <div><h2 class="zeile-h">Performance <span class="zeitwahl mini"><button data-perf="ttwror" class="${perfArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button><button data-perf="einfach" class="${perfArt === 'einfach' ? 'aktiv' : ''}" title="${esc(DT.rendite)}">Rendite</button></span></h2><div class="karte diagramm">${tw ? (tw.laedt ? '<p class="leise">Tagesverlauf wird geladen …</p>' : tagesDiagramm(tw.pp.map(p => ({ z: p.z, wert: tw.basis ? p.wert / tw.basis - 1 : 0 })), 0, { prozent: true })) : perfArt === 'einfach' ? renditeDiagramm(einfach, 'Rendite (Gewinn ÷ eingesetztes Kapital)') : renditeDiagramm(kz.reihe, 'Zeitgewichtete Rendite (TTWROR)')}</div></div>
+        <div><h2 class="zeile-h">Performance <span class="zeitwahl mini"><button data-perf="ttwror" class="${perfArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button><button data-perf="einfach" class="${perfArt === 'einfach' ? 'aktiv' : ''}" title="${esc(DT.rendite)}">Rendite</button></span></h2><div class="karte diagramm">${tw ? (tw.laedt ? '<p class="leise">Tagesverlauf wird geladen …</p>' : tagesDiagramm(tw.pp.map(p => ({ z: p.z, wert: tw.basis ? p.wert / tw.basis - 1 : 0 })), 0, { prozent: true })) : perfArt === 'einfach' ? renditeDiagramm(einfach, 'Rendite auf eingesetztes Geld') : renditeDiagramm(kz.reihe, 'Zeitgewichtete Rendite (TTWROR)')}</div></div>
       </div>
       <div class="dash-vier">
         <div><h2>Rendite</h2><div class="karte"><table class="dash-tab"><tbody>
           <tr><td class="leise klein">seit ${datumDE(zr.von)}</td><td class="z leise klein">in EUR</td></tr>
           ${zeile('Depotwert', eur(wert), '', DT.depotwert)}${zeile('Wert am Anfang', eur(e.wertVon), '', DT.anfang)}${zeile('Käufe', eur(e.zufluss), '', DT.kaeufe)}${zeile('Verkäufe', eur(e.abfluss), '', DT.verkaeufe)}
           ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}${zeile('Dividenden (netto)', eur(e.dividenden), '', DT.div)}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern)}
-          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('Rendite im Zeitraum', proz(e.prozent), farbe(e.gewinn), DT.rendite)}${zeile('Realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}
+          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('Höchstes eingesetztes Geld', eur(maxKapital), '', DT.kapital)}${zeile('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}${zeile('Realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}
           ${zeile('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}${zeile('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}${zeile('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
         </tbody></table></div></div>
         <div><h2 class="zeile-h">Allokation ${tx.length ? `<select id="dashKlasse">${tx.map((t, i) => `<option value="${i}" ${i === auf.nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}<a href="#klassen${auf.nr >= 0 ? '/' + auf.nr : ''}" class="mehr">Alle Analysen →</a></h2>
