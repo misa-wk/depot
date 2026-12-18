@@ -1009,7 +1009,7 @@
     const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span>
-        ${downloadsMoeglich() ? `<button id="dlKnopf" style="margin-left:auto" title="Bank-PDFs aus deinem Download-Ordner lesen und buchen; danach umbenannt im OneDrive ablegen und aus Downloads löschen. Rechtsklick: anderen Ordner wählen.">PDFs aus Downloads</button>` : ''}
+        ${downloadsMoeglich() ? `<button id="dlKnopf" style="margin-left:auto" title="Öffnet deinen Ordner für Handy-PDFs (z. B. Downloads › Mobile Devices). Ausgewählte Bank-PDFs werden gebucht, umbenannt im OneDrive abgelegt und dort gelöscht. Rechtsklick: anderen Ordner festlegen.">PDFs aus Downloads …</button>` : ''}
         <button id="pdfKnopf" class="haupt" style="${downloadsMoeglich() ? '' : 'margin-left:auto'}">PDF importieren …</button></div>
       ${buchungenTabelle('buch', liste, true, true, true)}`;
     $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
@@ -1104,7 +1104,10 @@
         const ziel = belegZiel(r, i.zeilen.filter(z => z.r === r));
         await OneDrive.ablegen(`${ziel.pfad}/${ziel.datei}`, new Uint8Array(await r.f.arrayBuffer()));
         abgelegt++;
-        if (i.downloads && r.f.dlName) { await i.downloads.removeEntry(r.f.dlName); geloescht++; }
+        if (i.downloads && r.f.dlWeg) {
+          let d = i.downloads; for (const teil of r.f.dlWeg.slice(0, -1)) d = await d.getDirectoryHandle(teil);
+          await d.removeEntry(r.f.dlWeg[r.f.dlWeg.length - 1]); geloescht++;
+        }
       } catch (e) { fehler.push(r.datei + ': ' + (e.message || e)); }
     }
     return { abgelegt, geloescht, fehler, offen: i.erg.filter(r => r.posten.length).length - erledigt.length };
@@ -1133,14 +1136,23 @@
     let dir = neuWaehlen ? null : await griff('downloads').catch(() => null);
     if (dir && (await dir.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await dir.requestPermission({ mode: 'readwrite' })) !== 'granted') dir = null;
     if (!dir) {
-      if (!neuWaehlen && !confirm('Bitte im nächsten Fenster einmalig deinen Download-Ordner auswählen und den Zugriff erlauben.\n\nDie App liest dort nur PDFs von Banken und löscht sie, nachdem sie gebucht und im OneDrive abgelegt sind.')) return;
+      if (!confirm('Einmalig: Bitte im nächsten Fenster den Ordner auswählen, in dem die PDFs vom Handy landen (z. B. Downloads › Mobile Devices) – einmal anklicken, dann „Ordner auswählen“ – und den Zugriff erlauben.\n\nDanach öffnet dieser Knopf immer direkt diesen Ordner und du wählst die PDFs aus. Eingelesene PDFs löscht die App dort, nachdem sie gebucht und im OneDrive abgelegt sind.')) return;
       try { dir = await window.showDirectoryPicker({ id: 'depot-downloads', mode: 'readwrite', startIn: 'downloads' }); } catch (e) { return; }
       await griff('downloads', dir);
     }
+    // Dateiauswahl startet im gemerkten Ordner; du wählst die PDFs selbst aus
+    let griffe;
+    try { griffe = await window.showOpenFilePicker({ id: 'depot-pdf', startIn: dir, multiple: true, types: [{ description: 'Bank-PDFs', accept: { 'application/pdf': ['.pdf'] } }] }); }
+    catch (e) { return; }   // abgebrochen
     const dateien = [];
-    for await (const [name, h] of dir.entries()) if (h.kind === 'file' && /\.pdf$/i.test(name)) { const f = await h.getFile(); f.dlName = name; dateien.push(f); }
-    if (!dateien.length) { meldung(`Im Ordner „${dir.name}“ liegen keine PDFs.`); return; }
-    dateien.sort((a, b) => b.lastModified - a.lastModified);
+    for (const h of griffe) {
+      const f = await h.getFile();
+      // löschen geht nur für Dateien im gemerkten Ordner (auch in Unterordnern)
+      const weg = await dir.resolve(h).catch(() => null);
+      if (weg && weg.length) f.dlWeg = weg;
+      dateien.push(f);
+    }
+    if (!dateien.length) return;
     await pdfLesen(dateien, { downloads: dir });
   }
   function importAnsicht() {
