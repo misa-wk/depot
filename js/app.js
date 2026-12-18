@@ -298,7 +298,7 @@
     abgaben: 'Steuern und Gebühren, die direkt zu diesem Wertpapier gehören – z. B. die Steuer auf die Vorabpauschale bei thesaurierenden ETFs.\nMinus = bezahlt, Plus = erstattet.',
     kaeufe: 'Aus wie vielen einzelnen Käufen dein heutiger Bestand besteht.',
     anteil: 'Anteil dieses Wertpapiers am gesamten Depotwert.',
-    gesamtEur: 'Gewinn gesamt: was dir das Wertpapier insgesamt gebracht hat – Kursgewinn plus Dividenden, abzüglich Steuern und Gebühren.',
+    gesamtEur: 'Gewinn gesamt: was dir deine HEUTIGEN Stücke gebracht haben – Kursgewinn plus Dividenden, abzüglich Steuern und Gebühren.\nBereits verkaufte Stücke zählen hier nicht mit; die stecken zusätzlich in „Abs. Perf.“ (der Unterschied ist „Realisiert“).',
     gesamtProz: 'Gewinn gesamt in Prozent vom Kaufwert – Kursgewinn plus Dividenden, abzüglich Steuern und Gebühren.',
     izf: 'Interner Zinsfuß (IZF): wie gut DEIN Geld gearbeitet hat – als jährliche Verzinsung, wie bei einem Sparkonto.\nEr berücksichtigt, wann du wie viel investiert hast: Wer günstig nachkauft, hat einen höheren IZF als das Wertpapier selbst gestiegen ist.\nGerechnet vor Steuern, wie in Portfolio Performance.',
     ttwror: 'Zeitgewichtete Rendite (TTWROR): wie sich das Wertpapier selbst entwickelt hat – unabhängig davon, wann und wie viel du gekauft oder verkauft hast.\nGut zum Vergleich mit anderen Wertpapieren, Fonds oder einem Index.\nGerechnet vor Steuern, wie in Portfolio Performance.',
@@ -385,9 +385,19 @@
     const realisiert = new Map(), plusR = (w, v) => realisiert.set(w, (realisiert.get(w) || 0) + v);
     dr.verkauft.filter(t => !df || df.includes(t.depot)).forEach(t => plusR(t.wp, t.erloes - t.kosten + t.dividenden + t.abgaben));
     if (!df) dr.ertraege.filter(x => !x.depot).forEach(x => plusR(x.wp, x.betrag));   // z. B. Steuer nach dem Verkauf aller Stücke
-    const best = R.bestaende(lose), summe = best.reduce((s, b) => s + b.wert, 0), kosten = best.reduce((s, b) => s + b.kosten, 0), div = best.reduce((s, b) => s + b.dividenden, 0);
+    const offen = R.bestaende(lose);
+    // Geschlossene Positionen: Wertpapiere, die einmal gekauft wurden, von denen heute aber nichts mehr da ist
+    const offenSet = new Set(offen.map(b => b.wp)), zu = new Map();
+    for (const x of Z.daten.buchungen) {
+      if (!x.wp || offenSet.has(x.wp) || !['kauf', 'einlieferung', 'verkauf', 'auslieferung'].includes(x.art) || (df && !df.includes(x.depot))) continue;
+      if (!zu.has(x.wp)) zu.set(x.wp, { wp: x.wp, depots: new Set(), stueck: 0, kosten: 0, wert: 0, gewinn: 0, prozent: null, dividenden: 0, abgaben: 0, gebuehren: 0, posten: 0, geschlossen: true, kurs: null, kaufkurs: null, letzter: '' });
+      const z = zu.get(x.wp); z.depots.add(x.depot); if (x.datum > z.letzter) z.letzter = x.datum;
+    }
+    const filter = ['offen', 'zu', 'alle'].includes(localStorage.getItem('depot.bestFilter')) ? localStorage.getItem('depot.bestFilter') : 'offen';
+    const best = filter === 'offen' ? offen : filter === 'zu' ? [...zu.values()] : [...offen, ...zu.values()];
+    const summe = best.reduce((s, b) => s + b.wert, 0), kosten = best.reduce((s, b) => s + b.kosten, 0), div = best.reduce((s, b) => s + b.dividenden, 0);
     const h = heute() || {};
-    best.forEach(b => { const x = h[b.wp]; b.heute = x ? (x.kurs - x.vortag) / x.vortag : null; b.heuteEur = x ? b.stueck * (x.kurs - x.vortag) : null; });
+    best.forEach(b => { if (b.geschlossen) return; const x = h[b.wp]; b.heute = x ? (x.kurs - x.vortag) / x.vortag : null; b.heuteEur = x ? b.stueck * (x.kurs - x.vortag) : null; });
     const heuteSumme = best.reduce((s, b) => s + (b.heuteEur || 0), 0);
     // Kennzahlen seit dem ersten Kauf des jeweiligen Wertpapiers (Summe: seit dem ersten Kauf überhaupt)
     const erster = new Map(); for (const b of Z.daten.buchungen) if (b.wp && !erster.has(b.wp) && (b.art === 'kauf' || b.art === 'einlieferung') && (!df || df.includes(b.depot))) erster.set(b.wp, b.datum);
@@ -399,31 +409,35 @@
     const real = best.reduce((s, b) => s + b.realisiert, 0), erg = best.reduce((s, b) => s + b.ergebnis, 0);
     const imBest = new Set(best.map(b => b.wp));
     const kzSumme = R.kennzahlen(Z.daten, [...imBest].map(w => erster.get(w)).filter(Boolean).sort()[0] || Z.stichtag, Z.stichtag, df, imBest);
-    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
+    const posten = best.reduce((s, b) => s + b.posten, 0);
+    const fw = (k, t, tip) => `<button data-bfilter="${k}" class="${filter === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${k === 'offen' ? offen.length : k === 'zu' ? zu.size : offen.length + zu.size}</span></button>`;
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>
+      <div class="zeitwahl" style="margin:0">${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div>
+      ${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
       ${tabelle('best', [
-        { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs ? '<span class="marke-leise">ohne Kurs</span>' : ''), k: () => 'name' },
+        { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs && !r.geschlossen ? '<span class="marke-leise">ohne Kurs</span>' : '') + (r.geschlossen ? '<span class="marke-leise" title="Letzte Buchung: ' + datumDE(r.letzter) + '">geschlossen</span>' : ''), k: r => r.geschlossen ? 'name leise' : 'name' },
         { t: 'Depot', tip: TIPP.depot, pc: 1, w: r => [...r.depots].map(depotName).join(', ') },
         { t: 'Stück', tip: TIPP.stueck, z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
-        { id: 'Einstand', t: 'Kaufkurs Ø', tip: TIPP.kaufkursO, z: 1, pc: 1, w: r => r.kaufkurs, a: r => eur(r.kaufkurs) },
-        { t: 'Kurs', tip: TIPP.kurs, z: 1, w: r => r.kurs, a: r => eur(r.kurs) },
+        { id: 'Einstand', t: 'Kaufkurs Ø', tip: TIPP.kaufkursO, z: 1, pc: 1, w: r => r.kaufkurs, a: r => r.geschlossen ? '' : eur(r.kaufkurs) },
+        { t: 'Kurs', tip: TIPP.kurs, z: 1, w: r => r.kurs, a: r => r.geschlossen ? '' : eur(r.kurs) },
         { t: 'Tag', tip: TIPP.tag, z: 1, w: r => r.heute, a: r => r.heute == null ? '' : proz(r.heute), k: r => farbe(r.heute || 0) },
-        { id: 'Kosten', t: 'Kaufwert', tip: TIPP.kaufwert, z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
-        { t: 'Wert', tip: TIPP.wert, z: 1, w: r => r.wert, a: r => eur(r.wert) },
-        { t: 'Gewinn €', tip: TIPP.gewinnEur, z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
-        { t: 'Gewinn %', tip: TIPP.gewinnProz, z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
+        { id: 'Kosten', t: 'Kaufwert', tip: TIPP.kaufwert, z: 1, pc: 1, w: r => r.kosten, a: r => r.geschlossen ? '' : eur(r.kosten) },
+        { t: 'Wert', tip: TIPP.wert, z: 1, w: r => r.wert, a: r => r.geschlossen ? '' : eur(r.wert) },
+        { t: 'Gewinn €', tip: TIPP.gewinnEur, z: 1, w: r => r.gewinn, a: r => r.geschlossen ? '' : eur(r.gewinn, true), k: r => farbe(r.gewinn) },
+        { t: 'Gewinn %', tip: TIPP.gewinnProz, z: 1, w: r => r.prozent, a: r => r.geschlossen ? '' : proz(r.prozent), k: r => farbe(r.gewinn) },
         { t: 'Dividenden', tip: TIPP.dividenden, z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
         { t: 'Käufe', tip: TIPP.kaeufe, z: 1, pc: 1, w: r => r.posten },
-        { t: 'Anteil', tip: TIPP.anteil, pc: 1, w: r => r.wert, a: r => `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` },
-        { id: 'gesamtEur', t: 'Gewinn gesamt €', z: 1, aus: 1, tip: TIPP.gesamtEur, w: r => r.gesamtEur, a: r => eur(r.gesamtEur, true), k: r => farbe(r.gesamtEur) },
-        { id: 'gesamtProz', t: 'Gewinn gesamt %', z: 1, aus: 1, tip: TIPP.gesamtProz, w: r => r.gesamtProz, a: r => proz(r.gesamtProz), k: r => farbe(r.gesamtEur) },
+        { t: 'Anteil', tip: TIPP.anteil, pc: 1, w: r => r.wert, a: r => summe > 0 && r.wert > 0 ? `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` : '' },
+        { id: 'gesamtEur', t: 'Gewinn gesamt € (nur Bestand)', z: 1, aus: 1, tip: TIPP.gesamtEur, w: r => r.gesamtEur, a: r => r.geschlossen ? '' : eur(r.gesamtEur, true), k: r => farbe(r.gesamtEur) },
+        { id: 'gesamtProz', t: 'Gewinn gesamt % (nur Bestand)', z: 1, aus: 1, tip: TIPP.gesamtProz, w: r => r.gesamtProz, a: r => proz(r.gesamtProz), k: r => farbe(r.gesamtEur) },
         ...kzMit('Hier: seit dem ersten Kauf.'),
         { id: 'abgaben', t: 'Steuern/Gebühren', tip: TIPP.abgaben, z: 1, pc: 1, w: r => r.abgaben, a: r => Math.abs(r.abgaben) > 0.005 ? eur(r.abgaben, true) : '', k: r => farbe(r.abgaben) },
         { id: 'kaufgeb', t: 'Kaufgebühren', tip: TIPP.kaufgeb, z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren > 0.005 ? eur(r.gebuehren) : '' },
         { id: 'realisiert', t: 'Realisiert', tip: TIPP.realisiert, z: 1, pc: 1, aus: 1, w: r => r.realisiert, a: r => Math.abs(r.realisiert) > 0.005 ? eur(r.realisiert, true) : '', k: r => farbe(r.realisiert) },
-        { id: 'ergebnis', t: 'Abs. Perf. €', tip: TIPP.ergebnis, z: 1, w: r => r.ergebnis, a: r => eur(r.ergebnis, true), k: r => farbe(r.ergebnis) },
-        { id: 'ergebnisProz', t: 'Abs. Perf. %', tip: TIPP.ergebnisProz, z: 1, aus: 1, w: r => r.ergebnisProz, a: r => proz(r.ergebnisProz), k: r => farbe(r.ergebnis) }
+        { id: 'ergebnis', t: 'Abs. Perf. € (inkl. Verkäufe)', tip: TIPP.ergebnis, z: 1, w: r => r.ergebnis, a: r => eur(r.ergebnis, true), k: r => farbe(r.ergebnis) },
+        { id: 'ergebnisProz', t: 'Abs. Perf. % (inkl. Verkäufe)', tip: TIPP.ergebnisProz, z: 1, aus: 1, w: r => r.ergebnisProz, a: r => proz(r.ergebnisProz), k: r => farbe(r.ergebnis) }
       ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
-        fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, '',
+        fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz(kosten ? (summe - kosten) / kosten : null), k: farbe(summe - kosten) }, fussZahl(div), posten, '',
           fussZahl(summe - kosten + div + abg), { a: proz(kosten ? (summe - kosten + div + abg) / kosten : null), k: farbe(summe - kosten + div + abg) }, ...kzFuss(kzSumme), fussZahl(abg), fussZahl(geb), fussZahl(real), fussZahl(erg), ''] })}
       <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Ein Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
     zeitwahlVerbinden(); tabellenVerbinden();
@@ -456,6 +470,7 @@
       ${postenTabelle('posten', lose, !wpFilter, sum, true)}
       <p class="leise klein"><span class="marke-alt">Altbestand</span> Kauf vor 2009 – Kursgewinne sind steuerfrei. „Gesamt“ = Kursgewinn + anteilige Dividenden. „p. a.“ = durchschnittlicher Zuwachs pro Jahr (ab 1 Jahr Haltedauer).</p>`;
     $('#wpWahl').onchange = e => { location.hash = e.target.value ? '#posten/' + e.target.value : '#posten'; };
+    document.querySelectorAll('[data-bfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.bestFilter', b.dataset.bfilter); bestaende(); });
     zeitwahlVerbinden(); tabellenVerbinden();
   }
   function postenTabelle(name, lose, mitName, sum, fuellen) {
@@ -872,6 +887,93 @@
     } catch (e) { fehlerZeigen(e); start(); }
   }
 
+  // ---------- Klassifizierungen (wie in Portfolio Performance: Regionen, Anlagekategorien, …) ----------
+  function klassenUebernehmen(bytes) {
+    return PP.klassifizierungen(bytes).then(async k => {
+      if (!k.length) { alert('In dieser Datei sind keine Klassifizierungen.'); return; }
+      Z.daten.klassifizierungen = k;
+      await Ablage.speichern(Z.profil, Z.daten);
+      meldung(k.length + ' Klassifizierungen übernommen: ' + k.map(t => t.name).join(', ') + '.');
+    });
+  }
+  function klassen(arg) {
+    const tx = Z.daten.klassifizierungen || [];
+    if (!tx.length) {
+      inhalt().innerHTML = `<h1>Klassifizierung</h1><div class="karte"><p style="margin-top:0">Noch keine Klassifizierungen vorhanden.</p>
+        <p class="leise">Übernimm sie aus deiner Portfolio-Performance-Datei (Regionen, Anlagekategorien, Asset Allocation, Branchen). Es werden nur die Klassifizierungen übernommen – deine Buchungen bleiben, wie sie sind.</p>
+        <button class="haupt" id="klUeb">.portfolio-Datei wählen …</button></div>`;
+      $('#klUeb').onclick = () => dateiWaehlen(async b => { await klassenUebernehmen(b); klassen(); });
+      return;
+    }
+    const nr = Math.max(0, Math.min(tx.length - 1, parseInt(arg, 10) || 0)), t = tx[nr];
+    const df = depotFilter();
+    const best = R.bestaende(R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag));
+    const jeWp = new Map(best.map(b => [b.wp, b])), gesamt = best.reduce((s, b) => s + b.wert, 0);
+    // Baum: Klasse → Unterklassen + Wertpapiere (Wert × Gewicht)
+    const knoten = new Map(t.klassen.map(k => [k.id, { ...k, kinder: [], wert: 0, gewinn: 0 }]));
+    let wurzel = null; const zugeordnet = new Map();
+    for (const k of knoten.values()) { const e = k.eltern && knoten.get(k.eltern); if (e) e.kinder.push(k); else if (!wurzel) wurzel = k; }
+    for (const k of knoten.values()) {
+      for (const z of k.zuordnungen) {
+        const b = jeWp.get(z.wp); if (!b) continue;
+        k.kinder.push({ name: wpName(z.wp), wp: z.wp, wert: b.wert * z.gewicht, gewinn: b.gewinn * z.gewicht, kinder: [], rang: 1e9 });
+        zugeordnet.set(z.wp, (zugeordnet.get(z.wp) || 0) + z.gewicht);
+      }
+    }
+    const ohne = best.filter(b => (zugeordnet.get(b.wp) || 0) < 0.999);
+    if (ohne.length) wurzel.kinder.push({ name: 'Ohne Klassifizierung', farbe: '#666666', rang: 2e9, wert: 0, gewinn: 0,
+      kinder: ohne.map(b => { const g = 1 - (zugeordnet.get(b.wp) || 0); return { name: wpName(b.wp), wp: b.wp, wert: b.wert * g, gewinn: b.gewinn * g, kinder: [] }; }) });
+    const summieren = k => { if (k.kinder.length) { k.kinder.forEach(summieren); k.wert = k.kinder.reduce((s, x) => s + x.wert, 0); k.gewinn = k.kinder.reduce((s, x) => s + x.gewinn, 0); }
+      k.kinder = k.kinder.filter(x => x.wert > 0.005).sort((a, b) => (a.wp ? 1 : 0) - (b.wp ? 1 : 0) || (a.wp ? b.wert - a.wert : (a.rang || 0) - (b.rang || 0))); };
+    summieren(wurzel);
+    // Farben: Klassen ohne eigene Farbe erben sie, Wertpapiere heller
+    const hell = (hex, f) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#888'; const n = parseInt(m[1], 16);
+      return '#' + [16, 8, 0].map(s => Math.round(((n >> s) & 255) + (255 - ((n >> s) & 255)) * f).toString(16).padStart(2, '0')).join(''); };
+    const faerben = (k, f) => { k.f = k.wp ? hell(f, 0.6) : (k.farbe || hell(f, 0.3)); k.kinder.forEach(x => faerben(x, k.wp ? k.f : (k.farbe || f))); };
+    faerben(wurzel, '#8b87e8'); wurzel.f = '#8b87e8';
+    const tiefe = k => 1 + Math.max(0, ...k.kinder.map(tiefe)), T = tiefe(wurzel) - 1;
+    // Ringdiagramm (Sunburst)
+    const G = 640, M = G / 2, r0 = T > 2 ? 90 : 120, ring = (M - 6 - r0) / Math.max(1, T);
+    const pt = (r, w) => [M + r * Math.sin(w), M - r * Math.cos(w)];
+    const stueck = (ri, ra, w1, w2) => { const g = w2 - w1 > Math.PI ? 1 : 0, [a, b] = pt(ra, w1), [c, d] = pt(ra, w2), [e, f] = pt(ri, w2), [g2, h] = pt(ri, w1);
+      if (w2 - w1 >= 2 * Math.PI - 1e-6) return `M${M - ra},${M}a${ra},${ra} 0 1,0 ${2 * ra},0a${ra},${ra} 0 1,0 ${-2 * ra},0M${M - ri},${M}a${ri},${ri} 0 1,1 ${2 * ri},0a${ri},${ri} 0 1,1 ${-2 * ri},0Z`;
+      return `M${a},${b}A${ra},${ra} 0 ${g},1 ${c},${d}L${e},${f}A${ri},${ri} 0 ${g},0 ${g2},${h}Z`; };
+    let svg = '';
+    const zeichnen = (k, d, w1, w2) => {
+      if (d > 0) {
+        const ri = r0 + (d - 1) * ring, ra = ri + ring, wm = (w1 + w2) / 2, rm = (ri + ra) / 2;
+        const tip = `${k.name}: ${eur(k.wert)} (${proz(gesamt ? k.wert / gesamt : 0, false)})`;
+        svg += `<path d="${stueck(ri, ra, w1, w2)}" fill="${k.f}" stroke="#1b1b1b" stroke-width="1" data-kl="${esc(k.name)}"><title>${esc(tip)}</title></path>`;
+        if ((w2 - w1) * rm > 13) {
+          const grad = wm * 180 / Math.PI, links = grad > 180, [x, y] = pt(rm, wm), maxZ = Math.floor((ring - 10) / 6.2);
+          const text = k.name.length > maxZ ? k.name.slice(0, Math.max(3, maxZ - 1)) + '…' : k.name;
+          svg += `<text x="${x}" y="${y}" transform="rotate(${links ? grad + 90 : grad - 90} ${x} ${y})" text-anchor="middle" dominant-baseline="central" class="kl-text">${esc(text)}</text>`;
+        }
+      }
+      let w = w1;
+      for (const x of k.kinder) { const w2x = w + (w2 - w1) * x.wert / (k.wert || 1); zeichnen(x, d + 1, w, w2x); w = w2x; }
+    };
+    zeichnen(wurzel, 0, 0, 2 * Math.PI);
+    svg = `<svg viewBox="0 0 ${G} ${G}" class="sunburst"><circle cx="${M}" cy="${M}" r="${r0}" fill="${wurzel.f}" stroke="#1b1b1b"/>
+      <text x="${M}" y="${M - 10}" text-anchor="middle" class="kl-mitte">${esc(t.name)}</text><text x="${M}" y="${M + 14}" text-anchor="middle" class="kl-mitte klein">${eur0(gesamt)}</text>${svg}</svg>`;
+    // Tabelle: Baum mit Wert, Anteil, Gewinn
+    const zeilen = [];
+    const liste = (k, d) => { for (const x of k.kinder) { zeilen.push(`<tr class="${x.wp ? 'kl-wp' : 'kl-klasse'}"${x.wp ? ` data-href="#wp/${x.wp}"` : ''}><td class="name" style="padding-left:${8 + d * 16}px"><i class="kl-punkt" style="background:${x.f}"></i>${esc(x.name)}</td>
+      <td class="z">${eur(x.wert)}</td><td class="z">${proz(gesamt ? x.wert / gesamt : 0, false)}</td><td class="z nurpc ${farbe(x.gewinn)}">${eur(x.gewinn, true)}</td></tr>`); liste(x, d + 1); } };
+    liste(wurzel, 0);
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Klassifizierung</h1>
+      <div class="zeitwahl" style="margin:0">${tx.map((x, i) => `<button data-kl-nr="${i}" class="${i === nr ? 'aktiv' : ''}">${esc(x.name)}</button>`).join('')}</div>
+      ${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
+      <div class="kl-flaeche"><div class="karte kl-diagramm">${svg}</div>
+      <div class="tabelle-rahmen kl-tabelle"><table><thead><tr><th>${esc(t.name)}</th><th class="z">Wert</th><th class="z">Anteil</th><th class="z nurpc" title="Kursgewinn der heutigen Stücke (ohne Dividenden)">Gewinn €</th></tr></thead>
+      <tbody>${zeilen.join('')}</tbody><tfoot><tr><td>Summe</td><td class="z">${eur(gesamt)}</td><td class="z">100 %</td><td class="z nurpc"></td></tr></tfoot></table></div></div>
+      <p class="leise klein">Übernommen aus Portfolio Performance. Fahre über ein Segment, um Wert und Anteil zu sehen; ein Klick auf ein Wertpapier öffnet es. <button id="klNeu">Aus Portfolio Performance neu übernehmen …</button></p>`;
+    document.querySelectorAll('[data-kl-nr]').forEach(b => b.onclick = () => { location.hash = '#klassen/' + b.dataset.klNr; });
+    document.querySelectorAll('tr[data-href]').forEach(r => r.onclick = () => { location.hash = r.dataset.href; });
+    $('#klNeu').onclick = () => dateiWaehlen(async b => { await klassenUebernehmen(b); klassen(arg); });
+    zeitwahlVerbinden();
+  }
+
   function einstellungen() {
     const profile = Ablage.profile(), h = Z.daten.herkunft || {}, od = Ablage.onedriveMoeglich();
     inhalt().innerHTML = `<h1>Einstellungen</h1>
@@ -1075,6 +1177,7 @@
         case 'posten': posten(arg); break;
         case 'wp': wertpapier(arg); break;
         case 'buchungen': buchungen(); break;
+        case 'klassen': klassen(arg); break;
         case 'einstellungen': einstellungen(); break;
         case 'import': importAnsicht(); break;
         default: uebersicht();

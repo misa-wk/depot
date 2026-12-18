@@ -59,8 +59,8 @@
     Plan: { 1: ['name', 's'], 3: ['security', 's'], 4: ['portfolio', 's'], 5: ['account', 's'], 7: ['autoGenerate', 'i'], 8: ['date', 'i'],
       9: ['interval', 'i'], 10: ['amount', 'i'], 11: ['fees', 'i'], 14: ['type', 'i'] },
     Taxonomy: { 1: ['id', 's'], 2: ['name', 's'], 5: ['classifications', 'Classification', R] },
-    Classification: { 1: ['id', 's'], 2: ['parentId', 's'], 3: ['name', 's'], 5: ['color', 's'], 9: ['assignments', 'Assignment', R] },
-    Assignment: { 1: ['investmentVehicle', 's'], 2: ['weight', 'i'] }
+    Classification: { 1: ['id', 's'], 2: ['parentId', 's'], 3: ['name', 's'], 4: ['note', 's'], 5: ['color', 's'], 6: ['weight', 'i'], 7: ['rank', 'i'], 9: ['assignments', 'Assignment', R] },
+    Assignment: { 1: ['investmentVehicle', 's'], 2: ['weight', 'i'], 3: ['rank', 'i'] }
   };
   const TEXT = new TextDecoder();
 
@@ -157,8 +157,16 @@
     return {
       format: 'depot-app', version: 1, waehrung: c.baseCurrency || 'EUR',
       herkunft: { art: 'Portfolio Performance', datei: dateiname || '', ppVersion: c.version, uebernommen: new Date().toISOString() },
-      wertpapiere, konten, depots, buchungen, sparplaene, kurse
+      wertpapiere, konten, depots, buchungen, sparplaene, kurse, klassifizierungen: klassifizierungen(c)
     };
+  }
+  // Klassifizierungen (Taxonomien): Baum aus Klassen; jede Klasse ordnet Wertpapiere mit einem Gewicht (0–1) zu
+  function klassifizierungen(c) {
+    return (c.taxonomies || []).map(t => ({
+      id: t.id, name: t.name,
+      klassen: t.classifications.map(k => ({ id: k.id, eltern: k.parentId || null, name: k.name, farbe: k.color || '', rang: k.rank || 0,
+        zuordnungen: k.assignments.filter(a => a.investmentVehicle).map(a => ({ wp: a.investmentVehicle, gewicht: (a.weight == null ? 10000 : a.weight) / 10000 })) }))
+    }));
   }
   function dezimal(d) {
     if (!d || !d.value) return null;
@@ -167,5 +175,5 @@
     return Number(v) / 10 ** (d.scale || 0);
   }
 
-  global.PP = { lesen: ppLesen, umwandeln: ppUmwandeln, async uebernehmen(bytes, name) { return ppUmwandeln(await ppLesen(bytes), name); } };
+  global.PP = { lesen: ppLesen, umwandeln: ppUmwandeln, async klassifizierungen(bytes) { return klassifizierungen(await ppLesen(bytes)); }, async uebernehmen(bytes, name) { return ppUmwandeln(await ppLesen(bytes), name); } };
 })(window);

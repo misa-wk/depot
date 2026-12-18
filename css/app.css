@@ -35,7 +35,7 @@ select { color-scheme: dark; }
 .hauptnav a:hover { color: var(--text); }
 .hauptnav a.aktiv { color: var(--text); border-bottom-color: var(--akzent); }
 
-main { padding: 16px; max-width: 1500px; margin: 0 auto; }
+main { padding: 16px; margin: 0 auto; }
 h1 { font-size: 20px; margin: 4px 0 14px; font-weight: 600; }
 h2 { font-size: 15px; margin: 22px 0 10px; font-weight: 600; color: #cfcfcf; }
 .leise { color: var(--leise); }
@@ -67,7 +67,7 @@ h2 { font-size: 15px; margin: 22px 0 10px; font-weight: 600; color: #cfcfcf; }
 .tabelle-rahmen { overflow-x: auto; border: 1px solid var(--linie); border-radius: 8px; background: var(--flaeche); }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { padding: 6px 10px; border-bottom: 1px solid var(--linie); white-space: nowrap; text-align: left; }
-th { position: sticky; top: 0; background: var(--flaeche2); color: var(--leise); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; }
+th { position: sticky; top: 0; background: var(--flaeche2); color: var(--leise); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; white-space: normal; vertical-align: bottom; line-height: 1.25; }
 th.z, td.z { text-align: right; }
 th.sortiert::after { content: " ▾"; }
 th.sortiert.auf::after { content: " ▴"; }
@@ -181,3 +181,17 @@ th.ziel { box-shadow: inset 3px 0 0 var(--akzent); }
 .einstellmenue .em-fuss { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--linie2); margin-top: 8px; padding: 8px 4px 0; }
 .diagramm .legende { flex-wrap: wrap; row-gap: 4px; }
 .diagramm g.marke-d:hover line:first-of-type { stroke-width: 3; opacity: 1; }
+/* Klassifizierung */
+.kl-flaeche { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin: 12px 0; }
+.kl-diagramm { flex: 0 1 640px; min-width: 280px; padding: 8px; }
+.sunburst { width: 100%; height: auto; display: block; }
+.sunburst path { cursor: default; transition: opacity .15s; }
+.sunburst path:hover { opacity: .8; }
+.kl-text { font-size: 10px; fill: #1a1a1a; pointer-events: none; }
+.kl-mitte { font-size: 16px; font-weight: 600; fill: #111; }
+.kl-mitte.klein { font-size: 13px; font-weight: 400; }
+.kl-tabelle { flex: 1 1 380px; }
+.kl-tabelle tr.kl-klasse td { font-weight: 600; }
+.kl-tabelle tr.kl-wp { cursor: pointer; }
+.kl-tabelle tr.kl-wp td.name { color: var(--leise); }
+.kl-punkt { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
