@@ -402,7 +402,7 @@
     const mover = localStorage.getItem('depot.dashMover') === 'verlierer' ? 'verlierer' : 'gewinner';
     const top = zrListe.slice().sort((a, b) => mover === 'gewinner' ? b.prozent - a.prozent : a.prozent - b.prozent).slice(0, 6);
     // Letzte Aktivitäten
-    const akt = Z.daten.buchungen.filter(b => !df || !b.depot || df.includes(b.depot)).slice(-7).reverse();
+    const akt = Z.daten.buchungen.filter(b => b.wp && (!df || !b.depot || df.includes(b.depot))).slice(-7).reverse();
     const kenn = (t, w, k, tip) => `<div class="dk" ${tip ? `title="${esc(tip)}"` : ''}><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
     const zeile = (t, w, k, tip) => `<tr ${tip ? `title="${esc(tip)}"` : ''}><td>${t}</td><td class="z ${k || ''}">${w}</td></tr>`;
     const name = Z.depot ? depotName(Z.depot) : Z.profil.name;
@@ -1080,6 +1080,7 @@
 
   function einstellungen() {
     const profile = Ablage.profile(), h = Z.daten.herkunft || {}, od = Ablage.onedriveMoeglich();
+    const kontoB = Z.daten.buchungen.filter(b => !b.wp && PP.KONTO_ARTEN.includes(b.art));
     inhalt().innerHTML = `<h1>Einstellungen</h1>
       <h2>Datenbestände</h2>
       <div class="tabelle-rahmen"><table><tbody>${profile.map(p => `<tr><td class="name"><b>${esc(p.name)}</b>${p.id === Z.profil.id ? ' <span class="marke-leise">aktiv</span>' : ''}</td>
@@ -1094,6 +1095,7 @@
         <p>Übernommen aus <b>${esc(h.art || '–')}</b>${h.datei ? ', Datei „' + esc(h.datei) + '“' : ''}${h.uebernommen ? ' am ' + new Date(h.uebernommen).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) + ' Uhr' : ''}.</p>
         <p class="leise">${Z.daten.wertpapiere.length} Wertpapiere · ${Z.daten.buchungen.length} Buchungen · ${Z.daten.depots.length} Depots · Kurse bis ${datumDE(Z.stichtag)}</p>
         <button id="neuUebernehmen">Erneut aus Portfolio Performance übernehmen …</button>
+        ${kontoB.length ? `<button id="kontoWeg" title="Ein- und Auszahlungen auf Konten (z. B. die Entnahme nach jeder Dividende aus Portfolio Performance). Die App rechnet nicht mit Konten – diese Buchungen haben keinen Einfluss auf Gewinn, IZF oder TTWROR.">Kontobuchungen entfernen (${kontoB.length}) …</button>` : ''}
         <p class="leise klein">Solange Portfolio Performance noch parallel läuft: Dort Kurse aktualisieren und speichern, dann hier die .portfolio-Datei erneut übernehmen (am PC: OneDrive\\Dokumente\\Meine Finanzen\\Portfolio Performance).</p>
       </div>
       <h2>Kursquellen</h2>
@@ -1156,6 +1158,11 @@
           try { const d = await Ablage.sicherungLaden(Z.profil, b.dataset.wieder); await Ablage.speichern(Z.profil, { ...d, kurse: Z.daten.kurse }); meldung('Wiederhergestellt.'); start(); } catch (e) { fehlerZeigen(e); }
         });
       } catch (e) { fehlerZeigen(e); }
+    };
+    if ($('#kontoWeg')) $('#kontoWeg').onclick = async () => {
+      const n = kontoB.reduce((m, b) => (m[b.art] = (m[b.art] || 0) + 1, m), {});
+      if (!confirm(`Diese ${kontoB.length} Kontobuchungen aus „${Z.profil.name}“ entfernen?\n\n${Object.entries(n).map(([a, z]) => z + ' × ' + (ARTNAME[a] || a)).join(', ')}\n\nSie haben keinen Einfluss auf Gewinn, IZF oder TTWROR. Die bisherige Fassung wird vorher gesichert (Einstellungen → Sicherungen) und lässt sich wiederherstellen.`)) return;
+      try { const weg = new Set(kontoB); Z.daten.buchungen = Z.daten.buchungen.filter(b => !weg.has(b)); await Ablage.speichern(Z.profil, Z.daten); meldung(kontoB.length + ' Kontobuchungen entfernt.'); start(); } catch (e) { fehlerZeigen(e); }
     };
     $('#neuUebernehmen').onclick = () => dateiWaehlen(async (bytes, name) => {
       const d = await PP.uebernehmen(bytes, name);

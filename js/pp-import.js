@@ -109,6 +109,7 @@
   // Portfolio Performance: Beträge in Cent (×100), Stück ×10^8, Kurse ×10^8
   const ART = ['kauf', 'verkauf', 'einlieferung', 'auslieferung', 'umbuchung', 'kontoumbuchung', 'einlage', 'entnahme',
     'dividende', 'zinsen', 'zinsbelastung', 'steuer', 'steuererstattung', 'gebuehr', 'gebuehrenerstattung'];
+  const KONTO_ARTEN = ['einlage', 'entnahme', 'kontoumbuchung'];
   const tag = epochTag => new Date(epochTag * 86400000).toISOString().slice(0, 10);
 
   function ppUmwandeln(c, dateiname) {
@@ -151,7 +152,8 @@
       if (t.source) b.quelle = t.source;
       if (brutto && brutto.fxAmount) b.devise = { betrag: brutto.fxAmount / 100, waehrung: brutto.fxCurrencyCode, kurs: dezimal(brutto.fxRateToBase) };
       return b;
-    }).sort((a, b) => (a.datum + a.zeit).localeCompare(b.datum + b.zeit));
+    }).filter(b => b.wp || !KONTO_ARTEN.includes(b.art))   // reine Kontobuchungen (Einlage/Entnahme/Umbuchung) braucht die App nicht
+      .sort((a, b) => (a.datum + a.zeit).localeCompare(b.datum + b.zeit));
     const sparplaene = c.plans.map(p => ({ name: p.name, wp: p.security || '', depot: p.portfolio || '', konto: p.account || '',
       start: p.date ? tag(p.date) : '', intervall: p.interval || 0, betrag: (p.amount || 0) / 100, gebuehren: (p.fees || 0) / 100 }));
     return {
@@ -175,5 +177,5 @@
     return Number(v) / 10 ** (d.scale || 0);
   }
 
-  global.PP = { lesen: ppLesen, umwandeln: ppUmwandeln, async klassifizierungen(bytes) { return klassifizierungen(await ppLesen(bytes)); }, async uebernehmen(bytes, name) { return ppUmwandeln(await ppLesen(bytes), name); } };
+  global.PP = { KONTO_ARTEN, lesen: ppLesen, umwandeln: ppUmwandeln, async klassifizierungen(bytes) { return klassifizierungen(await ppLesen(bytes)); }, async uebernehmen(bytes, name) { return ppUmwandeln(await ppLesen(bytes), name); } };
 })(window);
