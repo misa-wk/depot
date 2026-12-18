@@ -407,7 +407,7 @@
   }
   function ringHtml(teile, mitte, unter) {
     const G = 240, M = G / 2, sum = teile.reduce((s, x) => s + x.wert, 0) || 1; let w = 0;
-    const st = teile.map(x => { const w2 = w + 2 * Math.PI * x.wert / sum, p = `<path d="${bogen(M, 82, 116, w, w2)}" fill="${x.farbe}" stroke="#151515" stroke-width="1.5"><title>${esc(x.name)}: ${eur(x.wert)} (${proz(x.wert / sum, false)})</title></path>`; w = w2; return p; }).join('');
+    const st = teile.map(x => { const w2 = w + 2 * Math.PI * x.wert / sum, p = `<path d="${bogen(M, 82, 116, w, w2)}" fill="${x.farbe}" stroke="#151515" stroke-width="1.5" data-name="${esc(x.name)}" data-proz="${proz(x.wert / sum, false)}"><title>${esc(x.name)}: ${eur(x.wert)} (${proz(x.wert / sum, false)})</title></path>`; w = w2; return p; }).join('');
     return `<svg viewBox="0 0 ${G} ${G}" class="dash-ring">${st}<text x="${M}" y="${M + 2}" text-anchor="middle" class="ring-wert">${mitte}</text><text x="${M}" y="${M + 22}" text-anchor="middle" class="ring-unter">${esc(unter || '')}</text></svg>`;
   }
   /** Performance in % über die Zeit: Fläche grün über, rot unter null */
@@ -1505,6 +1505,69 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Z.profil && Z.profil.quelle === 'onedrive' && Z.daten && Date.now() - (start.letzt || 0) > 60000) { start.letzt = Date.now(); start(); }
   });
+  // ---------- Handy-Hilfen ----------
+  /** Knopfleisten (Zeitraum, Filter, Ansicht …) bekommen ein Aufklappmenü; per CSS nur am Handy sichtbar, dort ohne Knöpfe */
+  function knopfMenues(wurzel) {
+    wurzel.querySelectorAll('.zeitwahl:not(.mini):not([data-menue])').forEach(leiste => {
+      const knoepfe = [...leiste.querySelectorAll(':scope > button')];
+      if (knoepfe.length < 2) return;
+      leiste.dataset.menue = '1';
+      const marke = leiste.querySelector(':scope > span.leise.klein:first-child');
+      if (marke) marke.classList.add('menue-marke');
+      const sel = document.createElement('select');
+      sel.className = 'handy-menue';
+      const aktiv = knoepfe.findIndex(b => b.classList.contains('aktiv'));
+      if (aktiv < 0) sel.add(new Option(marke ? marke.textContent + ': –' : '–', '', true, true));
+      knoepfe.forEach((b, i) => sel.add(new Option((marke && i === aktiv ? marke.textContent + ': ' : '') + b.textContent.replace(/\s+/g, ' ').trim(), i, false, i === aktiv)));
+      sel.onchange = () => { const b = knoepfe[+sel.value]; if (b) b.click(); if (document.body.contains(sel)) sel.value = aktiv < 0 ? '' : aktiv; };
+      leiste.prepend(sel);
+    });
+    // Ring: Antippen (oder Maus darüber) zeigt Name, Betrag und Anteil in der Mitte
+    wurzel.querySelectorAll('svg.dash-ring:not([data-tipp])').forEach(svg => {
+      svg.dataset.tipp = '1';
+      const t1 = svg.querySelector('.ring-wert'), t2 = svg.querySelector('.ring-unter'), alt = [t1.textContent, t2.textContent];
+      const zeige = p => { if (!p) { t1.textContent = alt[0]; t2.textContent = alt[1]; svg.querySelectorAll('path').forEach(x => x.style.opacity = ''); return; }
+        t1.textContent = p.dataset.proz; t2.textContent = p.dataset.name; svg.querySelectorAll('path').forEach(x => x.style.opacity = x === p ? '' : '.45'); };
+      svg.querySelectorAll('path[data-name]').forEach(p => { p.onmouseenter = () => zeige(p); p.onclick = e => { e.stopPropagation(); zeige(svg.dataset.wahl === p.dataset.name ? null : p); svg.dataset.wahl = svg.dataset.wahl === p.dataset.name ? '' : p.dataset.name; }; });
+      svg.onmouseleave = () => { if (!svg.dataset.wahl) zeige(null); };
+      svg.onclick = () => { svg.dataset.wahl = ''; zeige(null); };
+    });
+  }
+  new MutationObserver(() => knopfMenues(document)).observe(document.body, { childList: true, subtree: true });
+  /** Langes Drücken (Touch) zeigt die Erklärung (title) eines Wertes als kleines Fenster */
+  (() => {
+    let timer = null, start = null, gezeigt = false;
+    const blase = document.createElement('div'); blase.className = 'tipp-blase'; blase.hidden = true;
+    document.addEventListener('DOMContentLoaded', () => document.body.appendChild(blase)); if (document.body) document.body.appendChild(blase);
+    const textVon = el => {
+      for (let e = el; e && e !== document.body; e = e.parentElement || e.parentNode) {
+        if (e.getAttribute && e.getAttribute('title')) return e.getAttribute('title');
+        const t = e.querySelector && e.namespaceURI === 'http://www.w3.org/2000/svg' && e.querySelector(':scope > title'); if (t) return t.textContent;
+      }
+      return '';
+    };
+    const zu = () => { blase.hidden = true; };
+    addEventListener('touchstart', e => {
+      if (!blase.hidden && !blase.contains(e.target)) zu();
+      const t = e.touches[0], text = textVon(e.target); gezeigt = false;
+      if (!text || e.touches.length > 1) return;
+      start = { x: t.clientX, y: t.clientY };
+      timer = setTimeout(() => {
+        gezeigt = true; blase.textContent = text; blase.hidden = false;
+        const b = blase.getBoundingClientRect();
+        blase.style.left = Math.max(8, Math.min(start.x - b.width / 2, innerWidth - b.width - 8)) + 'px';
+        blase.style.top = (start.y - b.height - 16 > 8 ? start.y - b.height - 16 : Math.min(start.y + 24, innerHeight - b.height - 8)) + 'px';
+        if (navigator.vibrate) navigator.vibrate(15);
+      }, 500);
+    }, { passive: true });
+    addEventListener('touchmove', e => { const t = e.touches[0]; if (timer && start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) { clearTimeout(timer); timer = null; } }, { passive: true });
+    addEventListener('touchend', () => { clearTimeout(timer); timer = null; }, { passive: true });
+    // nach dem Zeigen keinen Klick und kein Kontextmenü auslösen
+    addEventListener('click', e => { if (gezeigt) { e.preventDefault(); e.stopPropagation(); gezeigt = false; } }, true);
+    addEventListener('contextmenu', e => { if (gezeigt || timer) e.preventDefault(); }, true);
+    addEventListener('scroll', zu, true);
+  })();
+
   zeigen.gleicheSeite = true;
   window.addEventListener('hashchange', () => { zeigen.gleicheSeite = false; zeigen(); zeigen.gleicheSeite = true; window.scrollTo(0, 0); });
   (async () => {

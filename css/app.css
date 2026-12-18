@@ -129,7 +129,21 @@ td.name { white-space: normal; min-width: 180px; }
   .kachel .unter { font-size: 11px; }
   th, td { padding: 6px 7px; font-size: 13px; }
   .nurpc { display: none; }
+  /* Knopfleisten als Aufklappmenü, Depot-Auswahl bündig links */
+  .zeitwahl[data-menue] > button { display: none; }
+  .zeitwahl[data-menue] > .menue-marke { display: none; }
+  .zeitwahl[data-menue] > select.handy-menue { display: block; margin-left: 0; }
+  .zeitwahl select, .zeitwahl select#depotWahl { margin-left: 0; font-size: 14px; padding: 6px 8px; }
+  .zeitwahl { gap: 6px; }
+  /* Namen am Handy: etwa 10 Buchstaben, Rest mit „…“ (voller Name per langem Drücken) */
+  table.eng td.name .zelle-name { max-width: 10.5ch; }
+  table.eng td.name { padding-right: 4px; }
 }
+.zeitwahl select.handy-menue { display: none; }
+/* Erklärung nach langem Drücken */
+.tipp-blase { position: fixed; z-index: 1000; max-width: min(340px, calc(100vw - 16px)); padding: 10px 12px; background: #2b2b2b; border: 1px solid var(--linie2); border-radius: 8px;
+  color: var(--text, #e6e6e6); font-size: 13px; line-height: 1.4; white-space: pre-line; box-shadow: 0 6px 24px #000a; pointer-events: none; }
+@media (pointer: coarse) { th, .dk, .dash-tab td, .dash-ring, .zeitwahl button { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } }
 
 /* Bearbeiten/Löschen in der Buchungstabelle */
 td.aktionen { white-space: nowrap; padding-left: 4px; padding-right: 4px; }
