@@ -468,9 +468,9 @@
     // Top Mover im Zeitraum
     const zrListe = [...zeitraumJeWp(zr, df).values()].filter(w => w.wertBis > 0 && w.prozent != null);
     const mover = localStorage.getItem('depot.dashMover') === 'verlierer' ? 'verlierer' : 'gewinner';
-    const top = zrListe.slice().sort((a, b) => mover === 'gewinner' ? b.prozent - a.prozent : a.prozent - b.prozent).slice(0, 6);
+    const top = zrListe.slice().sort((a, b) => mover === 'gewinner' ? b.prozent - a.prozent : a.prozent - b.prozent).slice(0, 30);
     // Letzte Aktivitäten
-    const akt = Z.daten.buchungen.filter(b => b.wp && (!df || !b.depot || df.includes(b.depot))).slice(-7).reverse();
+    const akt = Z.daten.buchungen.filter(b => b.wp && (!df || !b.depot || df.includes(b.depot))).slice(-50).reverse();
     // Rendite auf eingesetztes Geld: Gewinn ÷ höchstes eigenes Geld im Depot (Saldo: Wert am Anfang + Käufe − Verkäufe, laufend).
     // Wiederangelegte Verkaufserlöse zählen so nicht doppelt.
     const flussTage = [];
@@ -545,12 +545,12 @@
           ${auf.teile.map(x => `<tr ${x.wp ? `class="klickbar" data-ziel="#wp/${x.wp}"` : ''}><td class="name"><i class="kl-punkt" style="background:${x.farbe}"></i>${esc(x.name)}</td><td class="z">${eur(x.wert)}</td><td class="z">${proz(x.wert / summe, false)}</td></tr>`).join('')}
           </tbody></table>${tx.length ? '' : '<p class="leise klein">Tipp: Unter „Klassifizierung“ lassen sich Anlagekategorien und Regionen aus Portfolio Performance übernehmen.</p>'}</div></div>
         <div><h2 class="zeile-h">Letzte Aktivitäten <a href="#buchungen" class="mehr">Alle Buchungen →</a></h2>
-          <div class="karte"><table class="dash-tab"><tbody>
+          <div class="karte dash-liste"><table class="dash-tab"><tbody>
           ${akt.map(b => `<tr ${b.wp ? `class="klickbar" data-ziel="#wp/${b.wp}"` : ''}><td class="name"><div>${esc(b.wp ? wpName(b.wp) : ((Z.daten.konten.find(k => k.id === b.konto) || {}).name || ''))}</div><div class="leise klein">${datumDE(b.datum)}</div></td>
             <td class="z"><span class="art-marke">${esc(ARTNAME[b.art] || b.art)}</span><div>${eur(b.betrag)}</div></td></tr>`).join('')}
           </tbody></table></div></div>
         <div><h2 class="zeile-h">Top Mover <span class="zeitwahl mini"><button data-mover="gewinner" class="${mover === 'gewinner' ? 'aktiv' : ''}">Gewinner</button><button data-mover="verlierer" class="${mover === 'verlierer' ? 'aktiv' : ''}">Verlierer</button></span><a href="#bestaende" class="mehr">Alle →</a></h2>
-          <div class="karte"><table class="dash-tab"><tbody>
+          <div class="karte dash-liste"><table class="dash-tab"><tbody>
           ${top.map(w => `<tr class="klickbar" data-ziel="#wp/${w.wp}"><td class="name"><div>${esc(wpName(w.wp))}</div><div class="leise klein">${eur(w.wertBis)}</div></td>
             <td class="z"><span class="badge ${farbe(w.gewinn)}">${proz(w.prozent)}</span><div class="${farbe(w.gewinn)}">${eur(w.gewinn, true)}</div></td></tr>`).join('') || '<tr><td class="leise">Keine Daten im Zeitraum.</td></tr>'}
           </tbody></table></div></div>

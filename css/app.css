@@ -221,6 +221,10 @@ th.ziel { box-shadow: inset 3px 0 0 var(--akzent); }
 .dash-zwei { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .dash-vier { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 8px; }
 .dash-vier .karte { padding: 6px 10px; }
+/* Listen (Aktivitäten, Top Mover): eigene Scrollleiste. Breit: so hoch wie die Rendite-Karte, sonst feste Höhe */
+.dash-vier > div { display: flex; flex-direction: column; min-width: 0; }
+.dash-vier .dash-liste { overflow-y: auto; max-height: 460px; }
+@media (min-width: 1401px) { .dash-vier .dash-liste { flex: 1 1 0; max-height: none; contain: size; } }
 .dash-tab { width: 100%; }
 .dash-tab td, .dash-tab th { padding: 6px 4px; }
 .dash-tab tr:last-child td { border-bottom: 0; }
