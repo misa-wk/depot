@@ -355,7 +355,7 @@
     return `<svg viewBox="0 0 ${G} ${G}" class="dash-ring">${st}<text x="${M}" y="${M + 2}" text-anchor="middle" class="ring-wert">${mitte}</text><text x="${M}" y="${M + 22}" text-anchor="middle" class="ring-unter">${esc(unter || '')}</text></svg>`;
   }
   /** Performance in % über die Zeit: Fläche grün über, rot unter null */
-  function renditeDiagramm(reihe) {
+  function renditeDiagramm(reihe, titel = 'Zeitgewichtete Rendite (TTWROR)') {
     if (reihe.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
     const B = 1000, H = 260, L = 8, Rr = 56, U = 24, O = 10;
     const e0 = R.epoch(reihe[0].datum), e1 = Math.max(R.epoch(reihe[reihe.length - 1].datum), e0 + 1);
@@ -377,7 +377,75 @@
       <path d="${flaeche}" fill="rgba(76,175,110,.55)" clip-path="url(#${id}o)"/><path d="${flaeche}" fill="rgba(229,83,75,.6)" clip-path="url(#${id}u)"/>
       <path d="${linie}" fill="none" stroke="#bbb" stroke-width="1" vector-effect="non-scaling-stroke"/>
       <line x1="${L}" x2="${B - Rr}" y1="${nl}" y2="${nl}" stroke="#777" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>
-      <div class="legende"><span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>Zeitgewichtete Rendite (TTWROR): ${proz(letzt)}</span></div>`;
+      <div class="legende"><span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>${esc(titel)}: ${proz(letzt)}</span></div>`;
+  }
+
+  /** Diagramm über einen Tag (x = Uhrzeit). pp: [{z: ms, wert}], basis: Schlussstand Vortag; opt.prozent: Werte sind Veränderung in % */
+  function tagesDiagramm(pp, basis, opt = {}) {
+    if (pp.length < 2) return '<p class="leise">Noch keine Kurse vom heutigen Handelstag.</p>';
+    const B = 1000, H = 260, L = opt.prozent ? 8 : 64, Rr = opt.prozent ? 56 : 8, U = 24, O = 10;
+    const z0 = pp[0].z, z1 = Math.max(pp[pp.length - 1].z, z0 + 60000);
+    const v = pp.map(p => p.wert).concat(basis), hoch = Math.max(...v), tief = Math.min(...v), pad = (hoch - tief) * 0.1 || Math.abs(hoch) * 0.002 || 0.001;
+    const min = tief - pad, max = hoch + pad;
+    const x = z => L + (B - L - Rr) * (z - z0) / (z1 - z0), y = w => O + (H - O - U) * (1 - (w - min) / (max - min));
+    const linie = pp.map((p, i) => (i ? 'L' : 'M') + x(p.z).toFixed(1) + ' ' + y(p.wert).toFixed(1)).join(' ');
+    const flaeche = linie + ` L${x(pp[pp.length - 1].z).toFixed(1)} ${y(basis).toFixed(1)} L${x(z0).toFixed(1)} ${y(basis).toFixed(1)} Z`;
+    const fmt = w => opt.prozent ? nf2.format(w * 100) + ' %' : nf0.format(w) + ' €';
+    const gitter = [];
+    for (let k = 0; k <= 4; k++) { const w = min + (max - min) * k / 4; gitter.push(`<line x1="${L}" x2="${B - Rr}" y1="${y(w)}" y2="${y(w)}" stroke="#2e2e2e"/><text x="${opt.prozent ? B - Rr + 6 : L - 6}" y="${y(w) + 4}" fill="#8a8a8a" font-size="11" ${opt.prozent ? '' : 'text-anchor="end"'}>${fmt(w)}</text>`); }
+    const uhr = z => new Date(z).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    const achse = [];
+    for (let s = Math.ceil(z0 / 3600000) * 3600000; s <= z1; s += 3600000) achse.push(`<line x1="${x(s)}" x2="${x(s)}" y1="${O}" y2="${H - U}" stroke="#262626"/><text x="${x(s)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${uhr(s)}</text>`);
+    const yb = y(basis), id = 'td' + Math.random().toString(36).slice(2, 7), letzt = pp[pp.length - 1].wert;
+    const flaechen = opt.prozent
+      ? `<defs><clipPath id="${id}o"><rect x="0" y="0" width="${B}" height="${yb}"/></clipPath><clipPath id="${id}u"><rect x="0" y="${yb}" width="${B}" height="${H - yb}"/></clipPath></defs>
+         <path d="${flaeche}" fill="rgba(76,175,110,.55)" clip-path="url(#${id}o)"/><path d="${flaeche}" fill="rgba(229,83,75,.6)" clip-path="url(#${id}u)"/>`
+      : `<path d="${flaeche}" fill="rgba(76,155,232,.16)"/>`;
+    return `<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse.join('')}${flaechen}
+      <line x1="${L}" x2="${B - Rr}" y1="${yb}" y2="${yb}" stroke="#9b9b9b" stroke-width="1.2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
+      <path d="${linie}" fill="none" stroke="${opt.prozent ? '#bbb' : FARBE.wert}" stroke-width="${opt.prozent ? 1 : 2}" vector-effect="non-scaling-stroke"/></svg>
+      <div class="legende">${opt.prozent ? `<span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>Veränderung zum Vortag: ${proz(letzt)}</span>`
+        : `<span><i style="background:${FARBE.wert}"></i>Depotwert (${uhr(pp[pp.length - 1].z)} Uhr)</span><span><i style="background:${FARBE.kapital}"></i>Schlussstand Vortag: ${eur(basis)}</span>`}
+        ${opt.hinweis ? `<span class="leise">${opt.hinweis}</span>` : ''}</div>`;
+  }
+  /** Depotwert im Tagesverlauf: lädt die 5-Minuten-Kurse (5 Min. zwischengespeichert) und zeichnet die Übersicht danach neu */
+  function tagesWerte(lose) {
+    const h = heute() || {}, stk = new Map();
+    lose.forEach(p => stk.set(p.wp, (stk.get(p.wp) || 0) + p.stueck));
+    const ids = [...stk.keys()], schluessel = ids.sort().join(',') + '|' + ((Z.daten.kurseNeu || {}).stand || '');
+    const kursJetzt = id => h[id] ? h[id].kurs : ((R.kursAm(Z.daten, id, Z.stichtag) || {}).kurs || 0);
+    const kursVortag = id => h[id] && h[id].vortag != null ? h[id].vortag : kursJetzt(id);
+    const basis = ids.reduce((s, id) => s + stk.get(id) * kursVortag(id), 0), jetzt = ids.reduce((s, id) => s + stk.get(id) * kursJetzt(id), 0);
+    const c = Z.tagCache;
+    if (!c || c.schluessel !== schluessel || Date.now() - c.zeit > 5 * 60000) {
+      if (!tagesWerte.laeuft && Kurse.eingerichtet()) {
+        tagesWerte.laeuft = true;
+        Kurse.tagesverlauf(Z.daten, ids).then(d => { Z.tagCache = { schluessel, zeit: Date.now(), d }; }).catch(() => { Z.tagCache = { schluessel, zeit: Date.now(), d: null }; })
+          .finally(() => { tagesWerte.laeuft = false; if (Z.zeit.art === '1t' && /^#?(uebersicht)?$/.test(location.hash.replace('#', '')) ) { zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false; } });
+      }
+      if (!c || c.schluessel !== schluessel) return { laedt: true, basis };
+    }
+    const d = c.d;
+    if (!d || !Object.keys(d).length) {
+      // Kursdienst ohne Tagesverlauf: Linie vom Schlussstand des Vortags zum aktuellen Stand
+      const zt = Object.values(h).reduce((m, x) => x.zeit > m ? x.zeit : m, '') || new Date().toISOString();
+      const ende = Date.parse(zt), start = new Date(ende); start.setHours(9, 0, 0, 0);
+      return { basis, pp: [{ z: Math.min(start.getTime(), ende - 3600000), wert: basis }, { z: ende, wert: jetzt }], hinweis: 'Nur Anfangs- und Endstand – für den Tagesverlauf den Kursdienst erneuern.' };
+    }
+    // Zeitpunkte aller Börsen zusammenführen; je Wertpapier der letzte bekannte Kurs (vor dem ersten: Vortag)
+    const zeiten = [...new Set(Object.values(d).flatMap(x => x.z))].sort((a, b) => a - b);
+    const pos = Object.fromEntries(Object.keys(d).map(id => [id, -1]));
+    const pp = zeiten.map(z => {
+      let w = 0;
+      for (const id of ids) {
+        const x = d[id];
+        if (!x) { w += stk.get(id) * kursJetzt(id); continue; }
+        while (pos[id] + 1 < x.z.length && x.z[pos[id] + 1] <= z) pos[id]++;
+        w += stk.get(id) * (pos[id] >= 0 ? x.k[pos[id]] : (x.vortag ?? kursVortag(id)));
+      }
+      return { z, wert: w };
+    });
+    return { basis, pp };
   }
 
   // ---------- Übersicht (Dashboard) ----------
@@ -403,7 +471,35 @@
     const top = zrListe.slice().sort((a, b) => mover === 'gewinner' ? b.prozent - a.prozent : a.prozent - b.prozent).slice(0, 6);
     // Letzte Aktivitäten
     const akt = Z.daten.buchungen.filter(b => b.wp && (!df || !b.depot || df.includes(b.depot))).slice(-7).reverse();
-    const kenn = (t, w, k, tip) => `<div class="dk" ${tip ? `title="${esc(tip)}"` : ''}><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
+    // Einfache Rendite über die Zeit: (Gewinn bis zum Tag) ÷ (Wert am Anfang + Käufe bis zum Tag)
+    const flussTage = [];
+    for (const b of Z.daten.buchungen) {
+      if (!b.wp || b.datum < zr.von || b.datum > zr.bis || (df && !df.includes(b.depot))) continue;
+      if (b.art === 'kauf' || b.art === 'einlieferung') flussTage.push({ datum: b.datum, zu: b.betrag });
+      if (b.art === 'verkauf' || b.art === 'auslieferung') flussTage.push({ datum: b.datum, ab: b.betrag });
+    }
+    dr.ertraege.forEach(x => { if (x.datum >= zr.von && x.datum <= zr.bis && (df ? x.depot && df.includes(x.depot) : true)) flussTage.push({ datum: x.datum, ert: x.betrag }); });
+    flussTage.sort((a, b) => a.datum.localeCompare(b.datum));
+    const einfach = []; { let i = 0, zu = 0, ab = 0, ert = 0;
+      for (const p of punkte) { while (i < flussTage.length && flussTage[i].datum <= p.datum) { const f = flussTage[i++]; zu += f.zu || 0; ab += f.ab || 0; ert += f.ert || 0; }
+        const basis = e.wertVon + zu; einfach.push({ datum: p.datum, wert: basis > 0 ? (p.wert - e.wertVon - zu + ab + ert) / basis : 0 }); } }
+    const perfArt = localStorage.getItem('depot.dashPerf') === 'einfach' ? 'einfach' : 'ttwror';
+    const tw = Z.zeit.art === '1t' ? tagesWerte(lose) : null;
+    const paOk = kz.tage >= 90, paTxt = paOk ? '' : '\n\nErst ab 3 Monaten Zeitraum angezeigt – kürzere Zeiträume auf ein Jahr hochzurechnen ergibt keine sinnvolle Zahl.';   // 1 Tag: Verlauf über den Tag statt Tageswerte
+    const DT = {
+      gewinn: 'Gewinn im Zeitraum: Kursänderung plus Dividenden, abzüglich Steuern/Gebühren je Wertpapier. Käufe und Verkäufe verfälschen die Zahl nicht.\nNach Steuern: Dividenden und Verkaufserlöse sind netto gebucht.',
+      rendite: 'Rendite im Zeitraum: Gewinn im Zeitraum in Prozent vom eingesetzten Kapital (Wert am Anfang plus Käufe im Zeitraum) – insgesamt, nicht pro Jahr.\nEinfach zu verstehen, aber große Käufe mitten im Zeitraum drücken die Prozentzahl. Dafür gibt es die TTWROR.',
+      kurs: 'Kursgewinn: Wertänderung der Wertpapiere im Zeitraum, Käufe und Verkäufe herausgerechnet. Gewinne/Verluste aus Verkäufen sind enthalten (Verkaufserlös netto, also nach Steuern). Ohne Dividenden.',
+      div: 'Im Zeitraum erhaltene Ausschüttungen – netto, also nach Abzug der Steuern (so wie sie gutgeschrieben wurden).',
+      real: 'Realisiert: Gewinne/Verluste aus Verkäufen im Zeitraum – Verkaufserlös minus Kaufwert der verkauften Stücke.\nNach Steuern und Gebühren: Der Erlös ist der Betrag, der gutgeschrieben wurde (nach Abzug von Gebühren und einbehaltener Steuer); der Kaufwert enthält die Kaufgebühren.',
+      heute: 'Veränderung seit dem letzten Handelstag.',
+      depotwert: 'Was alle Wertpapiere am Ende des Zeitraums wert sind.',
+      anfang: 'Was die Wertpapiere am Tag vor Beginn des Zeitraums wert waren.',
+      kaeufe: 'Summe aller Käufe im Zeitraum, inklusive Kaufgebühren.',
+      verkaeufe: 'Summe aller Verkaufserlöse im Zeitraum, netto (nach Gebühren und Steuern).',
+      steuern: TIPP.abgaben + '\nSteuern, die direkt bei Verkäufen oder Dividenden einbehalten wurden, stehen nicht hier – die stecken schon in den Netto-Beträgen.'
+    };
+    const kenn =(t, w, k, tip) => `<div class="dk" ${tip ? `title="${esc(tip)}"` : ''}><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
     const zeile = (t, w, k, tip) => `<tr ${tip ? `title="${esc(tip)}"` : ''}><td>${t}</td><td class="z ${k || ''}">${w}</td></tr>`;
     const name = Z.depot ? depotName(Z.depot) : Z.profil.name;
     inhalt().innerHTML = `${zeitwahlHtml()}
@@ -417,26 +513,28 @@
             <tr><td>Investiert im Zeitraum</td><td class="z">${eur(e.zufluss - e.abfluss, true)}</td></tr></table>
         </div>
         <div class="dash-kennzahlen">
-          ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), 'Kursänderung plus Dividenden, abzüglich Steuern/Gebühren – Käufe und Verkäufe verfälschen die Zahl nicht.')}
-          ${kenn('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), 'Wertänderung der Wertpapiere ohne Käufe und Verkäufe.')}
-          ${kenn('IZF', proz(kz.izf), farbe(kz.izf || 0), TIPP.izf)}
-          ${kenn('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror)}
-          ${kenn('Dividenden', eur(e.dividenden), '', 'Im Zeitraum erhaltene Ausschüttungen (netto).')}
-          ${kenn('Realisiert', eur(realisiert, true), farbe(realisiert), 'Gewinne/Verluste aus Verkäufen im Zeitraum (Erlös minus Kaufwert der verkauften Stücke).')}
-          ${tag ? kenn('Heute', eur(tag.diff, true) + ` <span class="klein">${proz(tag.proz)}</span>`, farbe(tag.diff), 'Veränderung seit dem letzten Handelstag.') : ''}
+          ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), DT.gewinn)}
+          ${kenn('Rendite im Zeitraum', proz(e.prozent), farbe(e.gewinn), DT.rendite)}
+          ${kenn('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}
+          ${kenn('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}
+          ${kenn('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}
+          ${kenn('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
+          ${kenn('Dividenden <span class="klein">netto</span>', eur(e.dividenden), '', DT.div)}
+          ${kenn('Realisiert <span class="klein">nach Steuern</span>', eur(realisiert, true), farbe(realisiert), DT.real)}
+          ${tag ? kenn('Heute', eur(tag.diff, true) + ` <span class="klein">${proz(tag.proz)}</span>`, farbe(tag.diff), DT.heute) : ''}
         </div>
       </div>
       <div class="dash-zwei">
-        <div><h2>Wertentwicklung</h2><div class="karte diagramm">${diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div></div>
-        <div><h2>Performance</h2><div class="karte diagramm">${renditeDiagramm(kz.reihe)}</div></div>
+        <div><h2>Wertentwicklung${tw ? ' <span class="leise klein">heute</span>' : ''}</h2><div class="karte diagramm">${tw ? (tw.laedt ? '<p class="leise">Tagesverlauf wird geladen …</p>' : tagesDiagramm(tw.pp, tw.basis, { hinweis: tw.hinweis })) : diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div></div>
+        <div><h2 class="zeile-h">Performance <span class="zeitwahl mini"><button data-perf="ttwror" class="${perfArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button><button data-perf="einfach" class="${perfArt === 'einfach' ? 'aktiv' : ''}" title="${esc(DT.rendite)}">Rendite</button></span></h2><div class="karte diagramm">${tw ? (tw.laedt ? '<p class="leise">Tagesverlauf wird geladen …</p>' : tagesDiagramm(tw.pp.map(p => ({ z: p.z, wert: tw.basis ? p.wert / tw.basis - 1 : 0 })), 0, { prozent: true })) : perfArt === 'einfach' ? renditeDiagramm(einfach, 'Rendite (Gewinn ÷ eingesetztes Kapital)') : renditeDiagramm(kz.reihe, 'Zeitgewichtete Rendite (TTWROR)')}</div></div>
       </div>
       <div class="dash-vier">
         <div><h2>Rendite</h2><div class="karte"><table class="dash-tab"><tbody>
           <tr><td class="leise klein">seit ${datumDE(zr.von)}</td><td class="z leise klein">in EUR</td></tr>
-          ${zeile('Depotwert', eur(wert))}${zeile('Wert am Anfang', eur(e.wertVon))}${zeile('Käufe', eur(e.zufluss))}${zeile('Verkäufe', eur(e.abfluss))}
-          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn))}${zeile('Dividenden', eur(e.dividenden))}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), TIPP.abgaben)}
-          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b> ' + proz(e.prozent), farbe(e.gewinn))}${zeile('Realisiert', eur(realisiert, true), farbe(realisiert))}
-          ${zeile('IZF', proz(kz.izf), farbe(kz.izf || 0), TIPP.izf)}${zeile('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror)}${zeile('TTWROR p. a.', proz(kz.ttwrorPa), farbe(kz.ttwrorPa || 0), TIPP.ttwrorPa)}
+          ${zeile('Depotwert', eur(wert), '', DT.depotwert)}${zeile('Wert am Anfang', eur(e.wertVon), '', DT.anfang)}${zeile('Käufe', eur(e.zufluss), '', DT.kaeufe)}${zeile('Verkäufe', eur(e.abfluss), '', DT.verkaeufe)}
+          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}${zeile('Dividenden (netto)', eur(e.dividenden), '', DT.div)}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern)}
+          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('Rendite im Zeitraum', proz(e.prozent), farbe(e.gewinn), DT.rendite)}${zeile('Realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}
+          ${zeile('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}${zeile('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}${zeile('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
         </tbody></table></div></div>
         <div><h2 class="zeile-h">Allokation ${tx.length ? `<select id="dashKlasse">${tx.map((t, i) => `<option value="${i}" ${i === auf.nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}<a href="#klassen${auf.nr >= 0 ? '/' + auf.nr : ''}" class="mehr">Alle Analysen →</a></h2>
           <div class="karte"><table class="dash-tab"><thead><tr><th></th><th class="z">Wert</th><th class="z">Anteil</th></tr></thead><tbody>
@@ -455,6 +553,7 @@
       </div>`;
     const kl = $('#dashKlasse'); if (kl) kl.onchange = () => { localStorage.setItem('depot.dashKlasse', kl.value); uebersicht(); };
     document.querySelectorAll('[data-mover]').forEach(b => b.onclick = () => { localStorage.setItem('depot.dashMover', b.dataset.mover); uebersicht(); });
+    document.querySelectorAll('[data-perf]').forEach(b => b.onclick = () => { localStorage.setItem('depot.dashPerf', b.dataset.perf); uebersicht(); });
     zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 

@@ -108,5 +108,25 @@
   async function pruefen(kuerzel) { return (await kurseHolen([kuerzel]))[0]; }
   async function suchen(q) { return (await holen('/suche?q=' + encodeURIComponent(q))).treffer || []; }
 
-  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen };
+  /**
+   * Tagesverlauf (5-Minuten-Kurse) für Wertpapiere, in Euro: { wpId: { z: [ms], k: [€] } }.
+   *  Umrechnung über das Verhältnis zum zuletzt gespeicherten Euro-Kurs (kurseNeu.aktuell). Ältere Kursdienste ohne /tag → Fehler.
+   */
+  async function tagesverlauf(daten, wpIds) {
+    const a = (daten.kurseNeu && daten.kurseNeu.aktuell) || {};
+    const ws = wpIds.filter(id => a[id] && a[id].kuerzel);
+    if (!ws.length) return {};
+    const j = await holen('/tag?s=' + encodeURIComponent([...new Set(ws.map(id => a[id].kuerzel))].join(',')));
+    if (!j.kurse) throw new Error('Kursdienst ohne Tagesverlauf');
+    const r = {};
+    for (const id of ws) {
+      const x = j.kurse.find(e => e.kuerzel === a[id].kuerzel);
+      if (!x || x.fehler || !x.k || !x.k.length) continue;
+      const f = a[id].kurs / x.k[x.k.length - 1];   // Euro je Einheit der Börsenwährung (inkl. Pence usw.)
+      r[id] = { z: x.z, k: x.k.map(v => v * f), vortag: x.vortag != null ? x.vortag * f : null };
+    }
+    return r;
+  }
+
+  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf };
 })(window);
