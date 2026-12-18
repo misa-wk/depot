@@ -1,0 +1,108 @@
+/* Depot-App – dunkle Oberfläche (angelehnt an Portfolio Performance „dunkel“) */
+:root {
+  --grund: #121212; --flaeche: #1e1e1e; --flaeche2: #262626; --linie: #333; --linie2: #3d3d3d;
+  --text: #e3e3e3; --leise: #9b9b9b; --akzent: #4c9be8; --akzent2: #2f6fae;
+  --plus: #4caf6e; --minus: #e5534b; --gold: #d8b35a;
+  --schrift: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--grund); color: var(--text); font: 14px/1.45 var(--schrift); }
+a { color: var(--akzent); text-decoration: none; }
+button, select, input { font: inherit; color: var(--text); background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 6px; padding: 6px 10px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--akzent); }
+button.haupt { background: var(--akzent2); border-color: var(--akzent2); color: #fff; }
+button.haupt:hover { background: var(--akzent); }
+input[type=date] { color-scheme: dark; }
+select { color-scheme: dark; }
+
+.kopf { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top)); background: #0b0b0b; border-bottom: 1px solid var(--linie); }
+.marke { font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 8px; letter-spacing: .3px; }
+.marke svg { width: 22px; height: 22px; }
+.kopf .rechts { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.profilwahl { font-weight: 600; }
+.dateistatus { font-size: 12px; color: var(--leise); }
+.dateistatus.offline { color: var(--gold); }
+.marke img { display: block; }
+
+.hauptnav { display: flex; gap: 2px; padding: 0 12px; background: #0b0b0b; border-bottom: 1px solid var(--linie); overflow-x: auto; }
+.hauptnav a { padding: 10px 14px; color: var(--leise); border-bottom: 2px solid transparent; white-space: nowrap; }
+.hauptnav a:hover { color: var(--text); }
+.hauptnav a.aktiv { color: var(--text); border-bottom-color: var(--akzent); }
+
+main { padding: 16px; max-width: 1500px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 4px 0 14px; font-weight: 600; }
+h2 { font-size: 15px; margin: 22px 0 10px; font-weight: 600; color: #cfcfcf; }
+.leise { color: var(--leise); }
+.klein { font-size: 12px; }
+.laden { color: var(--leise); }
+
+.zeitwahl { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 14px; }
+.zeitwahl button { padding: 4px 10px; font-size: 13px; background: var(--flaeche); }
+.zeitwahl button.aktiv { background: var(--akzent2); border-color: var(--akzent2); color: #fff; }
+.zeitwahl .eigen { display: flex; gap: 4px; align-items: center; }
+.zeitwahl .eigen input { padding: 3px 6px; font-size: 13px; }
+.zeitwahl select { padding: 4px 8px; font-size: 13px; margin-left: 8px; }
+
+.kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.kachel { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 8px; padding: 12px 14px; }
+.kachel .titel { color: var(--leise); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+.kachel .wert { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.kachel .unter { font-size: 12px; color: var(--leise); margin-top: 2px; }
+.kachel.gross { grid-column: span 2; }
+
+.plus { color: var(--plus); }
+.minus { color: var(--minus); }
+
+.karte { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 8px; padding: 12px 14px; }
+.diagramm svg { width: 100%; height: 260px; display: block; }
+.diagramm .legende { display: flex; gap: 16px; font-size: 12px; color: var(--leise); margin-top: 6px; }
+.diagramm .legende i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; }
+
+.tabelle-rahmen { overflow-x: auto; border: 1px solid var(--linie); border-radius: 8px; background: var(--flaeche); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--linie); white-space: nowrap; text-align: left; }
+th { position: sticky; top: 0; background: var(--flaeche2); color: var(--leise); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; }
+th.z, td.z { text-align: right; }
+th.sortiert::after { content: " ▾"; }
+th.sortiert.auf::after { content: " ▴"; }
+tbody tr:hover { background: #2a2a2a; }
+tbody tr.klickbar { cursor: pointer; }
+tfoot td { font-weight: 600; background: var(--flaeche2); border-bottom: 0; }
+td.name { white-space: normal; min-width: 180px; }
+
+.marke-alt { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--gold); color: var(--gold); margin-left: 6px; }
+.marke-leise { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--linie2); color: var(--leise); margin-left: 6px; }
+
+.balken { position: relative; height: 6px; background: #2c2c2c; border-radius: 3px; min-width: 60px; }
+.balken i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--akzent2); border-radius: 3px; }
+
+.zeile { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.hinweis { background: #1d2733; border: 1px solid #2c4258; color: #c9dcef; padding: 10px 12px; border-radius: 8px; margin: 10px 0; }
+.warnung { background: #33291b; border: 1px solid #5a4421; color: #f0d9b0; padding: 10px 12px; border-radius: 8px; margin: 10px 0; }
+
+.start { max-width: 640px; margin: 40px auto; }
+.start .karte { padding: 20px; }
+.start label { display: block; margin: 12px 0 4px; color: var(--leise); }
+.start input[type=text] { width: 100%; }
+
+.meldung { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #2b2b2b; border: 1px solid var(--linie2);
+  padding: 10px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; }
+.meldung.sichtbar { opacity: 1; }
+
+.vorschau td.raus { color: var(--text); }
+.vorschau-eingabe { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px; }
+.vorschau-eingabe input { width: 130px; }
+
+@media (max-width: 700px) {
+  main { padding: 10px; }
+  .kacheln { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kachel { padding: 10px; }
+  .kachel.gross { grid-column: span 1; }
+  .kachel .titel { font-size: 10.5px; }
+  .kachel .wert { font-size: 17px; }
+  .kachel .unter { font-size: 11px; }
+  th, td { padding: 6px 7px; font-size: 13px; }
+  .nurpc { display: none; }
+}

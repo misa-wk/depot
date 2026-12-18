@@ -1,0 +1,567 @@
+/* Depot-App – Oberfläche */
+(function () {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const inhalt = () => $('#inhalt');
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const R = window.Rechnen;
+
+  // ---------- Zahlen ----------
+  const nf2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const nf0 = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
+  const nfS = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 4 });
+  const eur = (n, vz) => n == null ? '–' : (vz && n > 0 ? '+' : '') + nf2.format(n) + ' €';
+  const eur0 = n => nf0.format(n) + ' €';
+  const proz = (n, vz = true) => n == null || !isFinite(n) ? '–' : (vz && n > 0 ? '+' : '') + nf2.format(n * 100) + ' %';
+  const stk = n => nfS.format(n);
+  const farbe = n => n > 0.005 ? 'plus' : n < -0.005 ? 'minus' : '';
+  const datumDE = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';
+  const dauer = j => j < 1 ? Math.round(j * 12) + ' Mon.' : nf2.format(j).replace(/,?0+$/, '').replace(/,$/, '') + ' J.';
+
+  // ---------- Zustand ----------
+  const Z = {
+    profil: null, daten: null, stichtag: null,
+    zeit: JSON.parse(localStorage.getItem('depot.zeit') || '{"art":"lj"}'),
+    depot: '', sort: {}, wpCache: null
+  };
+  const wpName = id => (Z.wpCache.get(id) || {}).name || '?';
+  const depotName = id => (Z.daten.depots.find(d => d.id === id) || {}).name || '–';
+  const depotFilter = () => Z.depot ? [Z.depot] : null;
+
+  function meldung(text) {
+    const m = $('#meldung'); m.textContent = text; m.classList.add('sichtbar');
+    clearTimeout(meldung.t); meldung.t = setTimeout(() => m.classList.remove('sichtbar'), 3500);
+  }
+
+  // ---------- Zeitraum ----------
+  const ZEITEN = [['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
+  function zeitraum() {
+    const bis = Z.zeit.art === 'eigen' && Z.zeit.bis ? Z.zeit.bis : Z.stichtag;
+    const erst = Z.daten.buchungen.length ? Z.daten.buchungen[0].datum : bis;
+    const minus = (m) => { const d = new Date(bis + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - m); return R.plusTage(d.toISOString().slice(0, 10), 1); };
+    let von;
+    switch (Z.zeit.art) {
+      case '1m': von = minus(1); break;
+      case '6m': von = minus(6); break;
+      case 'lj': von = bis.slice(0, 4) + '-01-01'; break;
+      case '1j': von = minus(12); break;
+      case '3j': von = minus(36); break;
+      case '5j': von = minus(60); break;
+      case '10j': von = minus(120); break;
+      case 'eigen': von = Z.zeit.von || bis.slice(0, 4) + '-01-01'; break;
+      default: von = erst;
+    }
+    if (von < erst) von = erst;
+    return { von, bis };
+  }
+  function zeitwahlHtml(mitDepot = true) {
+    const zr = zeitraum();
+    const depots = Z.daten.depots.filter(d => !d.inaktiv || R.durchrechnen(Z.daten, Z.stichtag).lose.some(p => p.depot === d.id));
+    return `<div class="zeitwahl">${ZEITEN.map(([k, t]) => `<button data-zeit="${k}" class="${Z.zeit.art === k ? 'aktiv' : ''}">${t}</button>`).join('')}
+      ${Z.zeit.art === 'eigen' ? `<span class="eigen"><input type="date" id="zVon" value="${zr.von}"> bis <input type="date" id="zBis" value="${zr.bis}"></span>` : `<span class="leise klein">&nbsp;${datumDE(zr.von)} – ${datumDE(zr.bis)}</span>`}
+      ${mitDepot && depots.length > 1 ? `<select id="depotWahl"><option value="">Alle Depots</option>${depots.map(d => `<option value="${d.id}" ${Z.depot === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : ''}
+    </div>`;
+  }
+  function zeitwahlVerbinden() {
+    document.querySelectorAll('[data-zeit]').forEach(b => b.onclick = () => { Z.zeit = { ...Z.zeit, art: b.dataset.zeit }; zeitMerken(); zeigen(); });
+    const v = $('#zVon'), b = $('#zBis');
+    if (v) v.onchange = () => { Z.zeit.von = v.value; zeitMerken(); zeigen(); };
+    if (b) b.onchange = () => { Z.zeit.bis = b.value; zeitMerken(); zeigen(); };
+    const d = $('#depotWahl'); if (d) d.onchange = () => { Z.depot = d.value; zeigen(); };
+  }
+  const zeitMerken = () => localStorage.setItem('depot.zeit', JSON.stringify(Z.zeit));
+
+  // ---------- Tabellen (sortierbar) ----------
+  function tabelle(name, spalten, zeilen, opt = {}) {
+    const s = Z.sort[name] || opt.sort || { i: 0, auf: false };
+    const sp = spalten[s.i];
+    const sortiert = zeilen.slice().sort((a, b) => {
+      const x = sp.w(a), y = sp.w(b);
+      const r = typeof x === 'string' ? x.localeCompare(y, 'de') : (x ?? -Infinity) - (y ?? -Infinity);
+      return s.auf ? r : -r;
+    });
+    const kopf = spalten.map((c, i) => `<th data-tab="${name}" data-i="${i}" class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${i === s.i ? 'sortiert' + (s.auf ? ' auf' : '') : ''}">${c.t}</th>`).join('');
+    const koerper = sortiert.map(r => `<tr ${opt.klick ? `class="klickbar" data-ziel="${opt.klick(r)}"` : ''}>${spalten.map(c => `<td class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${c.k ? c.k(r) : ''}">${c.a ? c.a(r) : esc(c.w(r))}</td>`).join('')}</tr>`).join('');
+    const fuss = opt.fuss ? `<tfoot><tr>${spalten.map((c, i) => `<td class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${opt.fuss[i] && opt.fuss[i].k ? opt.fuss[i].k : ''}">${opt.fuss[i] ? (opt.fuss[i].a ?? opt.fuss[i]) : ''}</td>`).join('')}</tr></tfoot>` : '';
+    return `<div class="tabelle-rahmen"><table><thead><tr>${kopf}</tr></thead><tbody>${koerper}</tbody>${fuss}</table></div>`;
+  }
+  function tabellenVerbinden() {
+    document.querySelectorAll('th[data-tab]').forEach(th => th.onclick = () => {
+      const n = th.dataset.tab, i = +th.dataset.i, alt = Z.sort[n];
+      Z.sort[n] = { i, auf: alt && alt.i === i ? !alt.auf : false };
+      zeigen();
+    });
+    document.querySelectorAll('tr[data-ziel]').forEach(tr => tr.onclick = () => { location.hash = tr.dataset.ziel; });
+  }
+  const fussZahl = (n, f = eur) => ({ a: f(n), k: farbe(n) });
+
+  // ---------- Diagramm ----------
+  function diagramm(punkte, kurs) {
+    if (punkte.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
+    const B = 1000, H = 260, L = 64, U = 24, O = 10;
+    const hoch = Math.max(...punkte.map(p => Math.max(p.wert, kurs ? 0 : p.kosten))), tief = kurs ? Math.min(...punkte.map(p => p.wert)) : 0;
+    const min = kurs ? tief - (hoch - tief) * 0.08 : 0, max = (kurs ? hoch + (hoch - tief) * 0.08 : hoch * 1.05) || 1;
+    const x = i => L + (B - L - 8) * i / (punkte.length - 1), y = v => O + (H - O - U) * (1 - (v - min) / (max - min));
+    const pfad = f => punkte.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(f(p)).toFixed(1)).join(' ');
+    const flaeche = pfad(p => p.wert) + ` L${x(punkte.length - 1)} ${y(min)} L${x(0)} ${y(min)} Z`;
+    const schritte = 4, linien = [];
+    for (let k = 0; k <= schritte; k++) {
+      const v = min + (max - min) * k / schritte;
+      linien.push(`<line x1="${L}" x2="${B - 8}" y1="${y(v)}" y2="${y(v)}" stroke="#2e2e2e"/><text x="${L - 6}" y="${y(v) + 4}" fill="#8a8a8a" font-size="11" text-anchor="end">${kurs ? nf2.format(v) : nf0.format(v / 1000) + ' T€'}</text>`);
+    }
+    const jahre = []; let letzt = '';
+    punkte.forEach((p, i) => {
+      const spanne = R.epoch(punkte[punkte.length - 1].datum) - R.epoch(punkte[0].datum);
+      const key = spanne > 900 ? p.datum.slice(0, 4) : p.datum.slice(0, 7);
+      if (key !== letzt && i > 0) jahre.push(`<text x="${x(i)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${spanne > 900 ? key : key.slice(5) + '/' + key.slice(2, 4)}</text>`);
+      letzt = key;
+    });
+    const jahreDuenn = jahre.filter((_, i, a) => a.length < 14 || i % Math.ceil(a.length / 12) === 0);
+    return `<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${linien.join('')}${jahreDuenn.join('')}
+      <path d="${flaeche}" fill="rgba(76,155,232,.18)"/><path d="${pfad(p => p.wert)}" fill="none" stroke="#4c9be8" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      ${kurs ? '' : `<path d="${pfad(p => p.kosten)}" fill="none" stroke="#9b9b9b" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`}</svg>
+      <div class="legende">${kurs ? '<span><i style="background:#4c9be8"></i>Kurs in €</span>' : '<span><i style="background:#4c9be8"></i>Depotwert</span><span><i style="background:#9b9b9b"></i>Eingesetztes Kapital (Einstand)</span>'}</div>`;
+  }
+
+  // ---------- Ansichten ----------
+  function uebersicht() {
+    const zr = zeitraum(), df = depotFilter();
+    const e = R.zeitraum(Z.daten, zr.von, zr.bis, df);
+    const lose = e.posten;
+    const kosten = lose.reduce((s, p) => s + p.kosten, 0), wert = e.wertBis;
+    const best = R.bestaende(lose);
+    const vorher = R.plusTage(zr.von, -1);
+    // Wertpapiere im Zeitraum: Gewinn je Wertpapier
+    const jeWp = new Map();
+    const add = (wp, k, v) => { if (!jeWp.has(wp)) jeWp.set(wp, { wp, wertVon: 0, wertBis: 0, zu: 0, ab: 0, div: 0 }); jeWp.get(wp)[k] += v; };
+    R.bewerten(Z.daten, R.durchrechnen(Z.daten, vorher).lose.filter(p => !df || df.includes(p.depot)), vorher).forEach(p => add(p.wp, 'wertVon', p.wert));
+    lose.forEach(p => add(p.wp, 'wertBis', p.wert));
+    for (const b of Z.daten.buchungen) {
+      if (b.datum < zr.von || b.datum > zr.bis || !b.wp || (df && b.depot && !df.includes(b.depot))) continue;
+      if (b.art === 'kauf' || b.art === 'einlieferung') add(b.wp, 'zu', b.betrag);
+      if (b.art === 'verkauf' || b.art === 'auslieferung') add(b.wp, 'ab', b.betrag);
+    }
+    R.durchrechnen(Z.daten, zr.bis).ertraege.forEach(x => { if (x.datum >= zr.von && x.datum <= zr.bis && (!df || (x.depot && df.includes(x.depot)))) add(x.wp, 'div', x.betrag); });
+    const zrListe = [...jeWp.values()].map(w => ({ ...w, gewinn: w.wertBis - w.wertVon - w.zu + w.ab + w.div, basis: w.wertVon + w.zu }))
+      .map(w => ({ ...w, prozent: w.basis > 0 ? w.gewinn / w.basis : null })).filter(w => Math.abs(w.gewinn) > 0.005 || w.wertBis > 0);
+
+    const punkte = R.verlauf(Z.daten, zr.von, zr.bis, df, 140);
+    inhalt().innerHTML = `${zeitwahlHtml()}
+      <div class="kacheln">
+        <div class="kachel"><div class="titel">Depotwert</div><div class="wert">${eur(wert)}</div><div class="unter">am ${datumDE(zr.bis)} · ${best.length} Wertpapiere</div></div>
+        <div class="kachel"><div class="titel">Absoluter Gewinn im Zeitraum</div><div class="wert ${farbe(e.gewinn)}">${eur(e.gewinn, true)}</div><div class="unter">${proz(e.prozent)} auf eingesetztes Kapital</div></div>
+        <div class="kachel"><div class="titel">davon Kursgewinn</div><div class="wert ${farbe(e.kursGewinn)}">${eur(e.kursGewinn, true)}</div><div class="unter">Wertänderung ohne Käufe/Verkäufe</div></div>
+        <div class="kachel"><div class="titel">Dividenden im Zeitraum</div><div class="wert ${farbe(e.dividenden)}">${eur(e.dividenden)}</div><div class="unter">${e.steuern ? 'Steuern/Gebühren je Wertpapier: ' + eur(e.steuern) : 'netto, nach Steuern'}</div></div>
+        <div class="kachel"><div class="titel">Wert am Anfang</div><div class="wert">${eur(e.wertVon)}</div><div class="unter">${datumDE(zr.von)}</div></div>
+        <div class="kachel"><div class="titel">Käufe / Verkäufe</div><div class="wert">${eur0(e.zufluss)}</div><div class="unter">Verkäufe: ${eur0(e.abfluss)}</div></div>
+        <div class="kachel"><div class="titel">Gewinn seit Kauf (Bestand)</div><div class="wert ${farbe(wert - kosten)}">${eur(wert - kosten, true)}</div><div class="unter">${proz(kosten ? (wert - kosten) / kosten : null)} auf ${eur0(kosten)} Einstand</div></div>
+      </div>
+      <h2>Verlauf</h2><div class="karte diagramm">${diagramm(punkte)}</div>
+      <h2>Wertpapiere im Zeitraum</h2>
+      ${tabelle('zr', [
+        { t: 'Wertpapier', w: r => wpName(r.wp), k: () => 'name' },
+        { t: 'Wert Anfang', z: 1, pc: 1, w: r => r.wertVon, a: r => eur(r.wertVon) },
+        { t: 'Käufe', z: 1, pc: 1, w: r => r.zu, a: r => r.zu ? eur(r.zu) : '' },
+        { t: 'Verkäufe', z: 1, pc: 1, w: r => r.ab, a: r => r.ab ? eur(r.ab) : '' },
+        { t: 'Dividenden', z: 1, pc: 1, w: r => r.div, a: r => r.div ? eur(r.div) : '' },
+        { t: 'Wert Ende', z: 1, w: r => r.wertBis, a: r => eur(r.wertBis) },
+        { t: 'Gewinn €', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
+        { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) }
+      ], zrListe, { sort: { i: 6, auf: false }, klick: r => '#wp/' + r.wp,
+        fuss: ['Summe', fussZahl(e.wertVon), fussZahl(e.zufluss), fussZahl(e.abfluss), fussZahl(e.dividenden), fussZahl(e.wertBis), fussZahl(e.gewinn), { a: proz(e.prozent), k: farbe(e.gewinn) }] })}
+      <p class="leise klein">Absoluter Gewinn = Wert am Ende − Wert am Anfang − Käufe + Verkäufe + Dividenden. Prozent = Gewinn ÷ (Wert am Anfang + Käufe im Zeitraum).</p>`;
+    zeitwahlVerbinden(); tabellenVerbinden();
+  }
+
+  function bestaende() {
+    const df = depotFilter();
+    const lose = R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag);
+    const best = R.bestaende(lose), summe = best.reduce((s, b) => s + b.wert, 0), kosten = best.reduce((s, b) => s + b.kosten, 0), div = best.reduce((s, b) => s + b.dividenden, 0);
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
+      ${tabelle('best', [
+        { t: 'Wertpapier', w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs ? '<span class="marke-leise">ohne Kurs</span>' : ''), k: () => 'name' },
+        { t: 'Depot', pc: 1, w: r => [...r.depots].map(depotName).join(', ') },
+        { t: 'Stück', z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
+        { t: 'Einstand', z: 1, pc: 1, w: r => r.einstand, a: r => eur(r.einstand) },
+        { t: 'Kurs', z: 1, w: r => r.kurs, a: r => eur(r.kurs) },
+        { t: 'Kosten', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
+        { t: 'Wert', z: 1, w: r => r.wert, a: r => eur(r.wert) },
+        { t: 'Gewinn €', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
+        { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
+        { t: 'Dividenden', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
+        { t: 'Käufe', z: 1, pc: 1, w: r => r.posten },
+        { t: 'Anteil', pc: 1, w: r => r.wert, a: r => `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` }
+      ], best, { sort: { i: 6, auf: false }, klick: r => '#wp/' + r.wp,
+        fuss: ['Summe', '', '', '', '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, ''] })}
+      <p class="leise klein">Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau.</p>`;
+    zeitwahlVerbinden(); tabellenVerbinden();
+  }
+
+  /** Gewinn eines Postens im Zeitraum */
+  function postenImZeitraum(lose, zr) {
+    const vorher = R.plusTage(zr.von, -1);
+    const ertr = R.durchrechnen(Z.daten, zr.bis).ertraege.filter(x => x.datum >= zr.von && x.datum <= zr.bis && x.posten);
+    return lose.map(p => {
+      const div = ertr.filter(x => x.posten === p.id && x.depot === p.depot).reduce((s, x) => s + x.betrag, 0);
+      let anfang;
+      if (p.datum >= zr.von) anfang = p.kosten;
+      else { const k = R.kursAm(Z.daten, p.wp, vorher); anfang = p.stueck * (k ? k.kurs : p.einstand); }
+      const g = p.wert - anfang + div;
+      return { ...p, zrGewinn: g, zrProzent: anfang > 0 ? g / anfang : null };
+    });
+  }
+
+  function posten(wpFilter) {
+    const zr = zeitraum(), df = depotFilter();
+    let lose = R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag);
+    if (wpFilter) lose = lose.filter(p => p.wp === wpFilter);
+    lose = postenImZeitraum(lose, zr);
+    const sum = f => lose.reduce((s, p) => s + f(p), 0);
+    const wps = [...new Set(R.durchrechnen(Z.daten, Z.stichtag).lose.map(p => p.wp))].sort((a, b) => wpName(a).localeCompare(wpName(b), 'de'));
+    inhalt().innerHTML = `<h1>Einzelne Käufe</h1>${zeitwahlHtml()}
+      <div class="zeile"><select id="wpWahl"><option value="">Alle Wertpapiere</option>${wps.map(w => `<option value="${w}" ${w === wpFilter ? 'selected' : ''}>${esc(wpName(w))}</option>`).join('')}</select>
+      <span class="leise klein">${lose.length} offene Käufe · „Zeitraum“-Spalten zeigen den Gewinn von ${datumDE(zr.von)} bis ${datumDE(zr.bis)} (bei späterem Kauf ab Kaufdatum)</span></div>
+      ${postenTabelle('posten', lose, !wpFilter, sum)}
+      <p class="leise klein"><span class="marke-alt">Altbestand</span> Kauf vor 2009 – Kursgewinne sind steuerfrei. „Gesamt“ = Kursgewinn + anteilige Dividenden. „p. a.“ = durchschnittlicher Zuwachs pro Jahr (ab 1 Jahr Haltedauer).</p>`;
+    $('#wpWahl').onchange = e => { location.hash = e.target.value ? '#posten/' + e.target.value : '#posten'; };
+    zeitwahlVerbinden(); tabellenVerbinden();
+  }
+  function postenTabelle(name, lose, mitName, sum) {
+    const kosten = sum(p => p.kosten), wert = sum(p => p.wert), div = sum(p => p.dividenden), zrg = sum(p => p.zrGewinn);
+    const spalten = [
+      { t: 'Kaufdatum', w: r => r.datum, a: r => datumDE(r.datum) + (r.altbestand ? '<span class="marke-alt">Altbestand</span>' : '') },
+      ...(mitName ? [{ t: 'Wertpapier', w: r => wpName(r.wp), k: () => 'name' }] : []),
+      { t: 'Depot', pc: 1, w: r => depotName(r.depot) },
+      { t: 'Stück', z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
+      { t: 'Kaufkurs', z: 1, w: r => r.einstand, a: r => eur(r.einstand) },
+      { t: 'Kosten', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
+      { t: 'Wert', z: 1, w: r => r.wert, a: r => eur(r.wert) },
+      { t: 'Gewinn €', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
+      { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
+      { t: 'Dividenden', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
+      { t: 'Gesamt %', z: 1, pc: 1, w: r => r.gesamtProzent, a: r => proz(r.gesamtProzent), k: r => farbe(r.gesamt) },
+      { t: 'p. a.', z: 1, w: r => r.proJahr, a: r => proz(r.proJahr), k: r => farbe(r.proJahr || 0) },
+      { t: 'Zeitraum €', z: 1, w: r => r.zrGewinn, a: r => eur(r.zrGewinn, true), k: r => farbe(r.zrGewinn) },
+      { t: 'Zeitraum %', z: 1, pc: 1, w: r => r.zrProzent, a: r => proz(r.zrProzent), k: r => farbe(r.zrGewinn) },
+      { t: 'Haltedauer', z: 1, pc: 1, w: r => r.jahre, a: r => dauer(r.jahre) }
+    ];
+    const fuss = spalten.map(c => {
+      switch (c.t) {
+        case 'Kaufdatum': return 'Summe';
+        case 'Kosten': return fussZahl(kosten); case 'Wert': return fussZahl(wert);
+        case 'Gewinn €': return fussZahl(wert - kosten); case 'Gewinn %': return { a: proz(kosten ? (wert - kosten) / kosten : null), k: farbe(wert - kosten) };
+        case 'Dividenden': return fussZahl(div); case 'Zeitraum €': return fussZahl(zrg);
+        case 'Gesamt %': return { a: proz(kosten ? (wert - kosten + div) / kosten : null), k: farbe(wert - kosten + div) };
+        case 'Stück': return mitName ? '' : stk(sum(p => p.stueck));
+        default: return '';
+      }
+    });
+    return tabelle(name, spalten, lose, { sort: { i: 0, auf: true }, klick: mitName ? (r => '#wp/' + r.wp) : null, fuss });
+  }
+
+  function wertpapier(id) {
+    const w = Z.wpCache.get(id);
+    if (!w) { location.hash = '#bestaende'; return; }
+    const zr = zeitraum(), df = depotFilter();
+    const alle = R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => p.wp === id && (!df || df.includes(p.depot))), Z.stichtag);
+    const lose = postenImZeitraum(alle, zr);
+    const sum = f => lose.reduce((s, p) => s + f(p), 0);
+    const k = R.kursAm(Z.daten, id, Z.stichtag);
+    const depotsMit = [...new Set(lose.map(p => p.depot))];
+    const buchungen = Z.daten.buchungen.filter(b => b.wp === id).reverse();
+    const kursPunkte = (() => {
+      const kk = Z.daten.kurse[id]; if (!kk) return [];
+      const v = R.epoch(zr.von), b = R.epoch(zr.bis), r = [];
+      for (let i = 0; i < kk.d.length; i++) if (kk.d[i] >= v && kk.d[i] <= b) r.push({ datum: R.datumAus(kk.d[i]), wert: kk.c[i], kosten: 0 });
+      const schritt = Math.max(1, Math.floor(r.length / 200)); return r.filter((_, i) => i % schritt === 0 || i === r.length - 1);
+    })();
+    inhalt().innerHTML = `<p><a href="#bestaende">‹ Bestände</a></p>
+      <h1>${esc(w.name)}</h1>
+      <p class="leise">${[w.isin && 'ISIN ' + w.isin, w.wkn && 'WKN ' + w.wkn, w.ticker && 'Ticker ' + w.ticker, w.waehrung].filter(Boolean).map(esc).join(' · ')}</p>
+      ${zeitwahlHtml()}
+      <div class="kacheln">
+        <div class="kachel"><div class="titel">Kurs</div><div class="wert">${k ? eur(k.kurs) : '–'}</div><div class="unter">${k ? 'vom ' + datumDE(k.datum) : 'kein Kurs vorhanden'}</div></div>
+        <div class="kachel"><div class="titel">Bestand</div><div class="wert">${stk(sum(p => p.stueck))} Stk.</div><div class="unter">${lose.length} Käufe · Wert ${eur(sum(p => p.wert))}</div></div>
+        <div class="kachel"><div class="titel">Gewinn seit Kauf</div><div class="wert ${farbe(sum(p => p.gewinn))}">${eur(sum(p => p.gewinn), true)}</div><div class="unter">${proz(sum(p => p.kosten) ? sum(p => p.gewinn) / sum(p => p.kosten) : null)} · Dividenden/Steuern ${eur(sum(p => p.dividenden))}</div></div>
+        <div class="kachel"><div class="titel">Gewinn im Zeitraum</div><div class="wert ${farbe(sum(p => p.zrGewinn))}">${eur(sum(p => p.zrGewinn), true)}</div><div class="unter">nur heutiger Bestand</div></div>
+      </div>
+      ${kursPunkte.length > 1 ? `<h2>Kursverlauf</h2><div class="karte diagramm">${diagramm(kursPunkte, true)}</div>` : ''}
+      <h2>Jeder einzelne Kauf</h2>
+      ${lose.length ? postenTabelle('wpPosten', lose, false, sum) : '<p class="leise">Kein Bestand mehr.</p>'}
+      ${lose.length ? verkaufVorschauHtml(depotsMit) : ''}
+      <h2>Buchungen</h2>
+      ${buchungenTabelle('wpBuch', buchungen, false)}`;
+    if (lose.length) verkaufVorschauVerbinden(id, alle);
+    zeitwahlVerbinden(); tabellenVerbinden();
+  }
+
+  function verkaufVorschauHtml(depots) {
+    return `<h2>Verkaufs-Vorschau (FIFO)</h2>
+      <div class="karte">
+        <p class="leise klein" style="margin-top:0">Beim Verkauf nimmt die Bank immer die ältesten Käufe im jeweiligen Depot zuerst. Hier siehst du, welche Käufe wegfallen und wie viel Gewinn entsteht.</p>
+        <div class="vorschau-eingabe">
+          ${depots.length > 1 ? `<select id="vDepot">${depots.map(d => `<option value="${d}">${esc(depotName(d))}</option>`).join('')}</select>` : `<input type="hidden" id="vDepot" value="${depots[0]}">`}
+          <label>Stück <input type="number" id="vStueck" min="0" step="any" inputmode="decimal"></label>
+          <label>Kurs <input type="number" id="vKurs" min="0" step="any" inputmode="decimal"></label>
+          <button id="vAlle">Alles</button>
+        </div>
+        <div id="vErgebnis"></div>
+      </div>`;
+  }
+  function verkaufVorschauVerbinden(id, lose) {
+    const k = R.kursAm(Z.daten, id, Z.stichtag);
+    $('#vKurs').value = k ? k.kurs.toFixed(2) : '';
+    const rechnen = () => {
+      const depot = $('#vDepot').value, kurs = parseFloat($('#vKurs').value) || 0;
+      const l = lose.filter(p => p.depot === depot).sort((a, b) => a.datum.localeCompare(b.datum));
+      let rest = parseFloat($('#vStueck').value) || 0;
+      if (rest <= 0) { $('#vErgebnis').innerHTML = `<p class="leise">Im Depot ${esc(depotName(depot))}: ${stk(l.reduce((s, p) => s + p.stueck, 0))} Stück. Stückzahl eingeben.</p>`; return; }
+      const teile = [];
+      for (const p of l) {
+        if (rest <= 1e-9) break;
+        const n = Math.min(p.stueck, rest); rest -= n;
+        const kosten = p.kosten * n / p.stueck, erloes = n * kurs;
+        teile.push({ p, n, kosten, erloes, gewinn: erloes - kosten });
+      }
+      const s = f => teile.reduce((a, t) => a + f(t), 0);
+      const steuerpfl = teile.filter(t => !t.p.altbestand).reduce((a, t) => a + t.gewinn, 0);
+      $('#vErgebnis').innerHTML = `${rest > 1e-9 ? `<p class="warnung">Im Depot sind nur ${stk(l.reduce((a, p) => a + p.stueck, 0))} Stück.</p>` : ''}
+        <div class="tabelle-rahmen vorschau"><table><thead><tr><th>Kauf vom</th><th class="z">Stück raus</th><th class="z">Kaufkurs</th><th class="z">Kosten</th><th class="z">Erlös</th><th class="z">Gewinn</th><th class="z">Gewinn %</th></tr></thead><tbody>
+        ${teile.map(t => `<tr><td>${datumDE(t.p.datum)}${t.p.altbestand ? '<span class="marke-alt">steuerfrei</span>' : ''}</td><td class="z">${stk(t.n)}${t.n < t.p.stueck - 1e-9 ? ' <span class="leise">von ' + stk(t.p.stueck) + '</span>' : ''}</td><td class="z">${eur(t.p.einstand)}</td><td class="z">${eur(t.kosten)}</td><td class="z">${eur(t.erloes)}</td><td class="z ${farbe(t.gewinn)}">${eur(t.gewinn, true)}</td><td class="z ${farbe(t.gewinn)}">${proz(t.gewinn / t.kosten)}</td></tr>`).join('')}
+        </tbody><tfoot><tr><td>Summe</td><td class="z">${stk(s(t => t.n))}</td><td></td><td class="z">${eur(s(t => t.kosten))}</td><td class="z">${eur(s(t => t.erloes))}</td><td class="z ${farbe(s(t => t.gewinn))}">${eur(s(t => t.gewinn), true)}</td><td class="z">${proz(s(t => t.gewinn) / s(t => t.kosten))}</td></tr></tfoot></table></div>
+        <p class="klein">Steuerpflichtiger Gewinn (ohne Altbestand): <b class="${farbe(steuerpfl)}">${eur(steuerpfl, true)}</b>
+        <span class="leise">– vor Teilfreistellung (Aktien-ETF 30 %), Sparerpauschbetrag und Verlustverrechnung. Gebühren beim Verkauf sind nicht eingerechnet.</span></p>`;
+    };
+    ['#vDepot', '#vStueck', '#vKurs'].forEach(s => { const e = $(s); if (e) e.oninput = e.onchange = rechnen; });
+    $('#vAlle').onclick = () => { const d = $('#vDepot').value; $('#vStueck').value = +lose.filter(p => p.depot === d).reduce((a, p) => a + p.stueck, 0).toFixed(6); rechnen(); };
+    rechnen();
+  }
+
+  const ARTNAME = { kauf: 'Kauf', verkauf: 'Verkauf', einlieferung: 'Einlieferung', auslieferung: 'Auslieferung', umbuchung: 'Depotwechsel', kontoumbuchung: 'Umbuchung',
+    einlage: 'Einlage', entnahme: 'Entnahme', dividende: 'Dividende', zinsen: 'Zinsen', zinsbelastung: 'Zinsbelastung', steuer: 'Steuer', steuererstattung: 'Steuererstattung', gebuehr: 'Gebühr', gebuehrenerstattung: 'Gebührenerstattung' };
+  function buchungenTabelle(name, liste, mitWp) {
+    return tabelle(name, [
+      { t: 'Datum', w: r => r.datum + r.zeit, a: r => datumDE(r.datum) },
+      { t: 'Art', w: r => ARTNAME[r.art] || r.art },
+      ...(mitWp ? [{ t: 'Wertpapier', w: r => r.wp ? wpName(r.wp) : '', k: () => 'name' }] : []),
+      { t: 'Stück', z: 1, w: r => r.stueck || 0, a: r => r.stueck ? stk(r.stueck) : '' },
+      { t: 'Betrag', z: 1, w: r => r.betrag, a: r => eur(r.betrag) },
+      { t: 'Gebühren', z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren ? eur(r.gebuehren) : '' },
+      { t: 'Steuern', z: 1, pc: 1, w: r => r.steuern, a: r => r.steuern ? eur(r.steuern) : '' },
+      { t: 'Depot / Konto', pc: 1, w: r => r.depot ? depotName(r.depot) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
+      { t: 'Notiz', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' }
+    ], liste, { sort: { i: 0, auf: false } });
+  }
+  function buchungen() {
+    const zr = zeitraum();
+    const art = buchungen.art || '';
+    const liste = Z.daten.buchungen.filter(b => b.datum >= zr.von && b.datum <= zr.bis && (!art || b.art === art) && (!Z.depot || b.depot === Z.depot || b.gegendepot === Z.depot || (!b.depot && b.wp)));
+    const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
+    inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
+      <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span></div>
+      ${buchungenTabelle('buch', liste, true)}`;
+    $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
+    zeitwahlVerbinden(); tabellenVerbinden();
+  }
+
+  function einstellungen() {
+    const profile = Ablage.profile(), h = Z.daten.herkunft || {}, od = Ablage.onedriveMoeglich();
+    inhalt().innerHTML = `<h1>Einstellungen</h1>
+      <h2>Datenbestände</h2>
+      <div class="tabelle-rahmen"><table><tbody>${profile.map(p => `<tr><td class="name"><b>${esc(p.name)}</b>${p.id === Z.profil.id ? ' <span class="marke-leise">aktiv</span>' : ''}</td>
+        <td class="leise">${Ablage.ortText(p)}${p.ordner ? ' · Apps\\Depot\\' + esc(p.ordner) : ''}</td>
+        <td class="z">${od && p.quelle !== 'onedrive' && OneDrive.angemeldet() ? `<button data-nachod="${p.id}">Nach OneDrive verschieben</button> ` : ''}<button data-umbenennen="${p.id}">Umbenennen</button> <button data-loeschen="${p.id}">Von diesem Gerät entfernen</button></td></tr>`).join('')}</tbody></table></div>
+      <div class="zeile" style="margin-top:10px"><button class="haupt" id="neuBestand">Weiteren Datenbestand anlegen …</button>
+        ${od ? (OneDrive.angemeldet() ? '<button id="odSuchen">Datenbestände im OneDrive suchen</button> <button id="odAbmelden">Von OneDrive abmelden</button>' : '<button id="odAnmelden">Bei OneDrive anmelden</button>') : ''}</div>
+      ${od ? '' : '<p class="leise klein">OneDrive ist in dieser Fassung noch nicht eingerichtet – die Daten liegen nur in diesem Browser.</p>'}
+      <h2>Aktueller Datenbestand: ${esc(Z.profil.name)}</h2>
+      <div class="karte">
+        <p style="margin-top:0">Gespeichert: <b>${Ablage.ortText(Z.profil)}</b>${Z.offline ? ' <span class="marke-leise">gerade offline – Stand der letzten Verbindung</span>' : ''}</p>
+        <p>Übernommen aus <b>${esc(h.art || '–')}</b>${h.datei ? ', Datei „' + esc(h.datei) + '“' : ''}${h.uebernommen ? ' am ' + new Date(h.uebernommen).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) + ' Uhr' : ''}.</p>
+        <p class="leise">${Z.daten.wertpapiere.length} Wertpapiere · ${Z.daten.buchungen.length} Buchungen · ${Z.daten.depots.length} Depots · Kurse bis ${datumDE(Z.stichtag)}</p>
+        <button id="neuUebernehmen">Erneut aus Portfolio Performance übernehmen …</button>
+        <p class="leise klein">Solange Portfolio Performance noch parallel läuft: Dort Kurse aktualisieren und speichern, dann hier die .portfolio-Datei erneut übernehmen (am PC: OneDrive\\Dokumente\\Meine Finanzen\\Portfolio Performance).</p>
+      </div>
+      ${Z.profil.quelle === 'onedrive' ? `<h2>Sicherungen</h2><div class="karte" id="sicherungen"><p class="leise" style="margin:0">Vor jedem Speichern wird die bisherige Fassung gesichert (die 10 neuesten bleiben). <button id="sichZeigen">Anzeigen</button></p></div>` : ''}
+      <h2>Depots in diesem Bestand</h2>
+      ${tabelle('dep', [
+        { t: 'Depot', w: r => r.name, a: r => esc(r.name) + (r.inaktiv ? '<span class="marke-leise">inaktiv</span>' : '') },
+        { t: 'Buchungen', z: 1, w: r => Z.daten.buchungen.filter(b => b.depot === r.id || b.gegendepot === r.id).length }
+      ], Z.daten.depots, { sort: { i: 0, auf: true } })}`;
+    const fehlerZeigen = e => { console.error(e); alert(e.name === 'KonfliktFehler' ? 'Ein anderes Gerät hat inzwischen gespeichert. Die App lädt den neuen Stand – bitte danach noch einmal.' : e.message); if (e.name === 'KonfliktFehler') start(); };
+    document.querySelectorAll('[data-umbenennen]').forEach(b => b.onclick = async () => {
+      const p = profile.find(x => x.id === b.dataset.umbenennen), n = prompt('Neuer Name:', p.name);
+      if (!n || !n.trim()) return;
+      try {
+        const d = p.id === Z.profil.id ? Z.daten : await Ablage.ausCache(p);
+        await Ablage.umbenennen(p, n.trim(), d); if (p.id === Z.profil.id) Z.profil = Ablage.aktiv(); kopfZeigen(); einstellungen();
+      } catch (e) { fehlerZeigen(e); }
+    });
+    document.querySelectorAll('[data-loeschen]').forEach(b => b.onclick = async () => {
+      const p = profile.find(x => x.id === b.dataset.loeschen);
+      if (!confirm(`„${p.name}“ von diesem Gerät entfernen?\n\n${p.quelle === 'onedrive' ? 'Im OneDrive bleibt alles liegen und lässt sich mit „Datenbestände im OneDrive suchen“ wieder holen.' : 'Achtung: Die Daten liegen nur in diesem Browser und sind danach weg. Die Portfolio-Performance-Datei bleibt unverändert.'}`)) return;
+      await Ablage.entfernen(p.id); start();
+    });
+    document.querySelectorAll('[data-nachod]').forEach(b => b.onclick = async () => {
+      const p = profile.find(x => x.id === b.dataset.nachod);
+      b.disabled = true; b.textContent = 'Wird hochgeladen …';
+      try { await Ablage.nachOneDrive(p); meldung(`„${p.name}“ liegt jetzt im OneDrive.`); start(); } catch (e) { fehlerZeigen(e); b.disabled = false; b.textContent = 'Nach OneDrive verschieben'; }
+    });
+    $('#neuBestand').onclick = () => startseite(true);
+    if ($('#odAnmelden')) $('#odAnmelden').onclick = () => OneDrive.anmelden(true);
+    if ($('#odAbmelden')) $('#odAbmelden').onclick = () => { if (confirm('Von OneDrive abmelden? Die Daten bleiben im OneDrive.')) { OneDrive.abmelden(); start(); } };
+    if ($('#odSuchen')) $('#odSuchen').onclick = async () => { try { const n = await Ablage.verbinden(); meldung(n ? n + ' Datenbestand/-bestände gefunden.' : 'Keine weiteren Datenbestände im OneDrive.'); kopfZeigen(); einstellungen(); } catch (e) { fehlerZeigen(e); } };
+    if ($('#sichZeigen')) $('#sichZeigen').onclick = async () => {
+      try {
+        const l = await Ablage.sicherungen(Z.profil);
+        $('#sicherungen').innerHTML = l.length ? `<p class="leise" style="margin-top:0">Wiederherstellen ersetzt die Buchungen durch die gewählte Fassung (die jetzige wird vorher gesichert).</p>
+          <div class="tabelle-rahmen"><table><tbody>${l.map(n => { const m = n.match(/(\d{4})-(\d\d)-(\d\d)_(\d\d)-(\d\d)/); return `<tr><td>${m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]} Uhr` : esc(n)}</td><td class="z"><button data-wieder="${esc(n)}">Wiederherstellen</button></td></tr>`; }).join('')}</tbody></table></div>`
+          : '<p class="leise" style="margin:0">Noch keine Sicherungen.</p>';
+        document.querySelectorAll('[data-wieder]').forEach(b => b.onclick = async () => {
+          if (!confirm('Diese Fassung wiederherstellen?')) return;
+          try { const d = await Ablage.sicherungLaden(Z.profil, b.dataset.wieder); await Ablage.speichern(Z.profil, { ...d, kurse: Z.daten.kurse }); meldung('Wiederhergestellt.'); start(); } catch (e) { fehlerZeigen(e); }
+        });
+      } catch (e) { fehlerZeigen(e); }
+    };
+    $('#neuUebernehmen').onclick = () => dateiWaehlen(async (bytes, name) => {
+      const d = await PP.uebernehmen(bytes, name);
+      try { await Ablage.speichern(Z.profil, { ...d, name: Z.profil.name }, { kurse: true }); } catch (e) { fehlerZeigen(e); return; }
+      meldung('Übernommen: ' + d.buchungen.length + ' Buchungen.'); start();
+    });
+    tabellenVerbinden();
+  }
+
+  // ---------- Start / Anlegen ----------
+  function dateiWaehlen(fertig) {
+    const i = $('#ppDatei'); i.value = '';
+    i.onchange = async () => {
+      const f = i.files[0]; if (!f) return;
+      try { await fertig(new Uint8Array(await f.arrayBuffer()), f.name); } catch (e) { alert(e.message); }
+    };
+    i.click();
+  }
+  function anmeldeseite(text) {
+    $('#hauptnav').hidden = true;
+    inhalt().innerHTML = `<div class="start"><div class="karte">
+      <h1>Bei OneDrive anmelden</h1>
+      <p>${text || 'Die Depotdaten liegen in deinem OneDrive (Ordner Apps\\Depot). Melde dich mit deinem Microsoft-Konto an.'}</p>
+      <p class="leise klein">Die App sieht nur ihren eigenen Ordner, nicht das übrige OneDrive. Dein Passwort gibst du nur bei Microsoft ein.</p>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="merken" checked> Auf diesem Gerät angemeldet bleiben</label>
+      <div class="zeile" style="margin-top:14px"><button class="haupt" id="anmelden">Anmelden</button>${Ablage.profile().some(p => p.quelle !== 'onedrive') ? '<button id="ohne">Ohne OneDrive weiter</button>' : ''}</div>
+    </div></div>`;
+    $('#anmelden').onclick = () => OneDrive.anmelden($('#merken').checked);
+    if ($('#ohne')) $('#ohne').onclick = () => { const p = Ablage.profile().find(x => x.quelle !== 'onedrive'); Ablage.aktivieren(p.id); start(); };
+  }
+  function startseite(weiterer) {
+    $('#hauptnav').hidden = !weiterer;
+    const test = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    const od = Ablage.onedriveMoeglich() && OneDrive.angemeldet();
+    inhalt().innerHTML = `<div class="start"><div class="karte">
+      <h1>${weiterer ? 'Weiteren Datenbestand anlegen' : 'Willkommen'}</h1>
+      <p>Übernimm deine Daten aus Portfolio Performance: alle Käufe, Verkäufe, Dividenden und Kurse. Die Datei wird nur gelesen, nie verändert.</p>
+      <label for="nName">Name des Datenbestands</label>
+      <input type="text" id="nName" value="" placeholder="z. B. Mein Depot">
+      <p class="leise klein">Speicherort: <b>${od ? 'OneDrive (Apps\\Depot)' : 'nur dieser Browser'}</b></p>
+      <div class="zeile" style="margin-top:14px"><button class="haupt" id="nDatei">.portfolio-Datei wählen …</button>${weiterer ? '<button id="nAbbruch">Abbrechen</button>' : ''}</div>
+      ${test ? `<p class="leise klein" id="testDateien"></p>` : ''}
+    </div></div>`;
+    const anlegen = async (bytes, datei) => {
+      const d = await PP.uebernehmen(bytes, datei);
+      const name = $('#nName').value.trim() || datei.replace(/\.portfolio$/, '');
+      meldung('Wird gespeichert …');
+      await Ablage.neu(name, d, od ? 'onedrive' : 'browser'); meldung(`„${name}“ angelegt: ${d.buchungen.length} Buchungen.`); start();
+    };
+    $('#nDatei').onclick = () => dateiWaehlen(anlegen);
+    if ($('#nAbbruch')) $('#nAbbruch').onclick = () => zeigen();
+    // Testbetrieb (nur am PC mit Testserver -Testdaten): Portfolio-Performance-Dateien direkt übernehmen
+    if (test) fetch('/_pp/').then(r => r.ok ? r.json() : []).then(l => {
+      if (!l.length) return;
+      $('#testDateien').innerHTML = 'Testbetrieb auf diesem PC: ' + l.map(n => `<button data-test="${esc(n)}">${esc(n)}</button>`).join(' ') + ' direkt übernehmen';
+      document.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
+        const n = b.dataset.test;
+        try { await anlegen(new Uint8Array(await (await fetch('/_pp/' + encodeURIComponent(n))).arrayBuffer()), n); } catch (e) { alert(e.message); }
+      });
+    }).catch(() => {});
+  }
+
+  function kopfZeigen() {
+    const l = Ablage.profile(), w = $('#profilWahl');
+    w.hidden = l.length < 1;
+    w.innerHTML = l.map(p => `<option value="${p.id}" ${Z.profil && p.id === Z.profil.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+    w.onchange = () => { Ablage.aktivieren(w.value); Z.depot = ''; start(); };
+    const s = $('#dateistatus');
+    if (!Z.profil) { s.textContent = ''; return; }
+    s.textContent = Z.profil.quelle === 'onedrive' ? (Z.offline ? 'offline' : 'OneDrive') : 'nur Browser';
+    s.className = 'dateistatus' + (Z.offline ? ' offline' : '');
+  }
+
+  // ---------- Steuerung ----------
+  function zeigen() {
+    if (!Z.daten) return;
+    const [ansicht, arg] = (location.hash.slice(1) || 'uebersicht').split('/');
+    document.querySelectorAll('#hauptnav a').forEach(a => a.classList.toggle('aktiv', a.dataset.ansicht === (ansicht === 'wp' ? 'bestaende' : ansicht)));
+    const y = window.scrollY;
+    try {
+      switch (ansicht) {
+        case 'bestaende': bestaende(); break;
+        case 'posten': posten(arg); break;
+        case 'wp': wertpapier(arg); break;
+        case 'buchungen': buchungen(); break;
+        case 'einstellungen': einstellungen(); break;
+        default: uebersicht();
+      }
+    } catch (e) { console.error(e); inhalt().innerHTML = `<p class="warnung">Fehler: ${esc(e.message)}</p>`; }
+    if (zeigen.gleicheSeite) window.scrollTo(0, y);
+  }
+  function datenSetzen(d) {
+    Z.daten = d;
+    Z.wpCache = new Map(d.wertpapiere.map(w => [w.id, w]));
+    Z.stichtag = R.stichtag(d);
+    if (Z.depot && !d.depots.some(x => x.id === Z.depot)) Z.depot = '';
+  }
+  let startNr = 0;
+  async function start() {
+    const nr = ++startNr;
+    Z.profil = Ablage.aktiv(); Z.offline = false; Z.daten = null;
+    kopfZeigen();
+    if (!Z.profil) {
+      if (Ablage.onedriveMoeglich() && !OneDrive.angemeldet()) { anmeldeseite('Melde dich an, um deine Depotdaten aus dem OneDrive zu laden – oder um einen neuen Datenbestand dort anzulegen.'); return; }
+      if (Ablage.onedriveMoeglich() && !start.gesucht) {
+        start.gesucht = true; inhalt().innerHTML = '<p class="laden">Suche Datenbestände im OneDrive …</p>';
+        try { if (await Ablage.verbinden()) return start(); } catch (e) { /* dann eben neu anlegen */ }
+      }
+      startseite(false); return;
+    }
+    if (Z.profil.quelle === 'onedrive' && !OneDrive.angemeldet()) { anmeldeseite(); return; }
+    // erst die Kopie in diesem Browser zeigen, dann im Hintergrund nach neuem Stand im OneDrive schauen
+    const kopie = await Ablage.ausCache(Z.profil);
+    if (kopie && kopie.wertpapiere) { datenSetzen(kopie); $('#hauptnav').hidden = false; zeigen(); }
+    else inhalt().innerHTML = '<p class="laden">Wird aus OneDrive geladen …</p>';
+    try {
+      const r = await Ablage.laden(Z.profil);
+      if (nr !== startNr) return;
+      Z.offline = !!r.offline; kopfZeigen();
+      if (r.neu || !Z.daten) { datenSetzen(r.daten); $('#hauptnav').hidden = false; zeigen(); if (kopie && r.neu) meldung('Neuer Stand aus OneDrive geladen.'); }
+    } catch (e) {
+      if (nr !== startNr) return;
+      if (e.name === 'AnmeldungFehler') { anmeldeseite('Die Anmeldung ist abgelaufen. Bitte erneut anmelden.'); return; }
+      if (e.name === 'KeineDatei' && !Z.daten) { startseite(false); return; }
+      if (Z.daten) meldung(e.message); else inhalt().innerHTML = `<p class="warnung">${esc(e.message)}</p>`;
+    }
+  }
+  // Zurück zur App, wenn sie wieder in den Vordergrund kommt (Handy): neuer Stand?
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Z.profil && Z.profil.quelle === 'onedrive' && Z.daten && Date.now() - (start.letzt || 0) > 60000) { start.letzt = Date.now(); start(); }
+  });
+  zeigen.gleicheSeite = true;
+  window.addEventListener('hashchange', () => { zeigen.gleicheSeite = false; zeigen(); zeigen.gleicheSeite = true; window.scrollTo(0, 0); });
+  (async () => {
+    if (Ablage.onedriveMoeglich()) {
+      const r = await OneDrive.rueckkehr();
+      if (r === 'fenster') { inhalt().innerHTML = '<p class="laden">Angemeldet – dieses Fenster schließt sich.</p>'; return; }
+      if (r === 'seite') { const n = await Ablage.verbinden(); if (n && !localStorage.getItem('depot.aktiv')) Ablage.aktivieren(Ablage.profile()[0].id); }
+    }
+    start.letzt = Date.now();
+    await start();
+  })().catch(e => { inhalt().innerHTML = `<p class="warnung">Fehler beim Laden: ${esc(e.message)}</p>`; });
+})();
