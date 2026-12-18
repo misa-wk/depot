@@ -434,7 +434,7 @@
       const dep = Z.daten.depots.filter(d => r.depotMuster && r.depotMuster.test(d.name));
       const depot = (dep.find(d => !d.inaktiv) || dep[0] || {}).id || '';
       const d = dublette(p, wp, depot, schon);
-      const vollst = p.betrag > 0 && (p.art === 'dividende' || p.stueck > 0) && (p.isin || p.wkn || p.krypto);
+      const vollst = (p.betrag > 0 || (p.art === 'verkauf' && p.betrag === 0 && p.gebuehren > 0)) &&(p.art === 'dividende' || p.stueck > 0) && (p.isin || p.wkn || p.krypto);
       zeilen.push({ r, p, wp, depot, dublette: d, an: !d && !!vollst, vollst: !!vollst });
       schon.push({ wp: wp && wp.id, art: p.art, datum: p.datum, stueck: p.stueck, betrag: p.betrag, depot, notiz: p.referenz || '', quelle: r.datei });
     }

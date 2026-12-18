@@ -181,6 +181,19 @@
     t = t.replace(/(\d) ,(\d)/g, '$1,$2');
     const re = /\n(Kauf|Verkauf) ([\d.]+,\d{2}) EUR mit Kursdatum (\d\d\.\d\d\.\d{4}) in Depotposition[^\n]*\n([^\n]+)\nRef\. Nr\. ([^,\n]+)[^\n]*\n[^\n]*\n([A-Z]{2}[A-Z0-9]{9}\d) ([\d.,]+) ([\d.,]+) ([A-Z]{3})(?: ([\d.,]+))? ([\d.]+,\d{2}) EUR/g;
     let m;
+    // Entgeltbelastung: Die Bank verkauft Anteile, um eine Gebühr (z. B. VL-Vertragsentgelt) zu bezahlen.
+    // Es fließt kein Geld aus: Erlös 0 €, Kurswert = Gebühr + Steuer.
+    const reE = /\nEntgeltbelastung Verkauf ([\d.]+,\d{2}) EUR mit Kursdatum \d\d\.\d\d\.\d{4} aus Depotposition[^\n]*\n([^\n]+)\nRef\. Nr\. ([^,\n]+), Buchungsdatum (\d\d\.\d\d\.\d{4})\n(?:[^\n]*\n){1,3}?([A-Z]{2}[A-Z0-9]{9}\d) -?([\d.,]+) ([\d.,]+) ([A-Z]{3})(?: ([\d.,]+))? ([\d.]+,\d{2}) EUR/g;
+    while ((m = reE.exec(t))) {
+      const gebuehr = de(m[1]), kurswert = de(m[10]);
+      const nach = t.slice(m.index + m[0].length, m.index + m[0].length + 400);
+      const st = nach.match(/abzgl\. Steuern\n([\d.]+,\d{2}) EUR ([\d.]+,\d{2}) EUR ([\d.]+,\d{2}) EUR/);
+      const steuern = st ? rund(de(st[1]) + de(st[2]) + de(st[3])) : rund(Math.max(0, kurswert - gebuehr));
+      const p = { art: 'verkauf', datum: iso(m[4]), zeit: '', name: m[2], referenz: m[3].trim(), isin: m[5], stueck: de(m[6]),
+        betrag: rund(Math.max(0, kurswert - gebuehr - steuern)), gebuehren: gebuehr, steuern, notiz: 'Entgeltbelastung (Gebühr aus Anteilen bezahlt)' };
+      if (m[8] !== 'EUR') p.devise = { betrag: rund(de(m[6]) * de(m[7])), waehrung: m[8], kurs: de(m[9]) };
+      posten.push(p);
+    }
     while ((m = re.exec(t))) {
       const betrag = de(m[2]), kurswert = de(m[11]);
       const p = { art: m[1] === 'Kauf' ? 'kauf' : 'verkauf', datum: iso(m[3]), zeit: '', name: m[4], referenz: m[5].trim(), isin: m[6], stueck: de(m[7]),
