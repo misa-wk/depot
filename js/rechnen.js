@@ -168,6 +168,94 @@
     });
   }
 
+  /** Interner Zinsfuß (XIRR) – flüsse: [{t: Tag (epoch), a: Betrag; Einzahlung ins Depot negativ, Rückfluss positiv}] → Rendite p. a. oder null */
+  function xirr(fl) {
+    if (!fl.some(f => f.a > EPS) || !fl.some(f => f.a < -EPS)) return null;
+    const t0 = fl[0].t, f = r => fl.reduce((s, x) => s + x.a / Math.pow(1 + r, (x.t - t0) / 365), 0);
+    let lo = -0.999, hi = 1, flo = f(lo), fhi = f(hi);
+    while (flo * fhi > 0 && hi < 1e6) { hi *= 4; fhi = f(hi); }
+    if (!(flo * fhi <= 0)) return null;
+    for (let i = 0; i < 200; i++) {
+      const m = (lo + hi) / 2, fm = f(m);
+      if (Math.abs(fm) < 1e-8 || hi - lo < 1e-10) return m;
+      if (flo * fm < 0) { hi = m; fhi = fm; } else { lo = m; flo = fm; }
+    }
+    return (lo + hi) / 2;
+  }
+
+  /**
+   * Rendite-Kennzahlen im Zeitraum [von, bis] (wie Portfolio Performance), für ein Wertpapier (id), mehrere (Set) oder alle (null):
+   *  IZF   = interner Zinsfuß p. a. (geldgewichtet: berücksichtigt, wann wie viel Geld investiert war)
+   *  TTWROR = zeitgewichtete Rendite (Käufe/Verkäufe verfälschen sie nicht), dazu p. a.
+   *  Flüsse: Käufe/Einlieferungen = Geld hinein, Verkäufe/Auslieferungen/Dividenden = Geld heraus; Anfangs-/Endwert zu Tageskursen.
+   */
+  function kennzahlen(daten, von, bis, depots, nurWp) {
+    const passt = d => !depots || (d && depots.includes(d));
+    const relevant = w => w && (!nurWp || (typeof nurWp === 'string' ? w === nurWp : nurWp.has(w)));
+    const bestand = new Map(), preis = new Map();
+    const kurs = (w, t) => { const k = kursAm(daten, w, t); return k ? k.kurs : (preis.get(w) || 0); };
+    const wert = t => { let s = 0; for (const [w, n] of bestand) if (Math.abs(n) > EPS) s += n * kurs(w, t); return s; };
+    const plus = (w, n) => bestand.set(w, (bestand.get(w) || 0) + n);
+    // wendet eine Buchung an; liefert { zu, ab } (Geld ins Depot hinein / heraus)
+    function anwenden(b) {
+      const r = { zu: 0, ab: 0 };
+      switch (b.art) {
+        case 'kauf': case 'einlieferung':
+          if (!passt(b.depot) || !b.stueck) break;
+          plus(b.wp, b.stueck); if (b.betrag > 0) preis.set(b.wp, b.betrag / b.stueck); r.zu = b.betrag; break;
+        case 'verkauf': case 'auslieferung':
+          if (!passt(b.depot) || !b.stueck) break;
+          plus(b.wp, -b.stueck); r.ab = b.betrag; break;
+        case 'umbuchung': {
+          if (!depots || !b.stueck) break;
+          const rein = passt(b.gegendepot), raus = passt(b.depot);
+          if (rein === raus) break;
+          const v = b.stueck * kurs(b.wp, b.datum);
+          if (rein) { plus(b.wp, b.stueck); r.zu = v; } else { plus(b.wp, -b.stueck); r.ab = v; }
+          break;
+        }
+        case 'dividende': case 'steuer': case 'steuererstattung': case 'gebuehr': case 'gebuehrenerstattung': {
+          if (b.depot ? !passt(b.depot) : (depots && !((bestand.get(b.wp) || 0) > EPS))) break;
+          r.ab = (b.art === 'dividende' || b.art.endsWith('erstattung') ? 1 : -1) * b.betrag; break;
+        }
+      }
+      return r;
+    }
+    const liste = daten.buchungen.filter(b => relevant(b.wp));
+    let i = 0;
+    for (; i < liste.length && liste[i].datum < von; i++) anwenden(liste[i]);
+    const vorher = plusTage(von, -1), wertVon = wert(vorher);
+    const fl = [{ t: epoch(vorher), a: -wertVon }];
+    let faktor = 1, vorWert = wertVon, zuS = 0, abS = 0;
+    while (i < liste.length && liste[i].datum <= bis) {
+      const tag = liste[i].datum;
+      // Wertänderung bis zum Vortag (Bestand unverändert), dann der Tag selbst mit seinen Flüssen – wie die tägliche Rechnung in PP
+      const vortag = wert(plusTage(tag, -1));
+      if (vorWert > EPS) faktor *= vortag / vorWert;
+      let zu = 0, ab = 0;
+      for (; i < liste.length && liste[i].datum === tag; i++) { const r = anwenden(liste[i]); zu += r.zu; ab += r.ab; }
+      const mve = wert(tag), nenner = vortag + zu;
+      if (nenner > EPS) faktor *= (mve + ab) / nenner;
+      vorWert = mve; zuS += zu; abS += ab;
+      fl.push({ t: epoch(tag), a: ab - zu });
+    }
+    const wertBis = wert(bis);
+    if (vorWert > EPS) faktor *= wertBis / vorWert;
+    fl.push({ t: epoch(bis), a: wertBis });
+    const tage = Math.max(1, epoch(bis) - epoch(vorher));
+    const aktiv = wertVon > EPS || zuS > EPS;
+    const ttwror = aktiv ? faktor - 1 : null;
+    return { wertVon, wertBis, zu: zuS, ab: abS, gewinn: wertBis - wertVon - zuS + abS, ttwror,
+      ttwrorPa: ttwror == null || faktor <= 0 ? null : Math.pow(faktor, 365 / tage) - 1, izf: aktiv ? xirr(fl.filter(f => Math.abs(f.a) > EPS || f === fl[0])) : null, tage };
+  }
+
+  /** Gleitender Durchschnitt über n Kurstage für ein Wertpapier → Funktion(index) */
+  function gleitend(daten, wp, n) {
+    const k = daten.kurse[wp]; if (!k) return () => null;
+    const s = [0]; for (let i = 0; i < k.c.length; i++) s.push(s[i] + k.c[i]);
+    return i => i >= n - 1 ? (s[i + 1] - s[i + 1 - n]) / n : null;
+  }
+
   /** Letzter Tag mit Kursen über alle gehaltenen Wertpapiere */
   function stichtag(daten) {
     const heute = new Date().toISOString().slice(0, 10);
@@ -177,5 +265,5 @@
     return t > heute ? heute : t;
   }
 
-  global.Rechnen = { kursAm, durchrechnen, bewerten, bestaende, zeitraum, verlauf, stichtag, plusTage, epoch, datumAus };
+  global.Rechnen = { kursAm, durchrechnen, bewerten, bestaende, zeitraum, verlauf, stichtag, plusTage, epoch, datumAus, kennzahlen, xirr, gleitend };
 })(window);

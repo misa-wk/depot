@@ -160,3 +160,24 @@ dialog.fenster .fkopf h2 { margin: 0; }
 .maske input.summe { font-weight: 600; border-color: var(--akzent2); }
 .maske #bKwText { text-align: right; margin-top: -6px; padding-right: 36px; }
 @media (max-width: 560px) { .maske { grid-template-columns: 1fr; } .maske > label { text-align: left; } .maske input.z { width: 96px; } .maske > span:empty { display: none; } }
+
+/* Zahnrad: Einstellungen für Diagramm und Tabellen */
+.diagramm { position: relative; }
+button.zahnrad { background: transparent; border: 1px solid transparent; color: var(--leise); padding: 0 6px; font-size: 15px; line-height: 22px; border-radius: 5px; }
+button.zahnrad:hover { color: var(--text); border-color: var(--linie2); background: #ffffff0d; }
+button.zahnrad.dia { position: absolute; top: 6px; right: 8px; z-index: 2; }
+th.zahnrad-th { position: sticky; right: 0; z-index: 3; width: 1%; padding: 2px 4px; text-align: right; cursor: default; }
+td.zahnrad-td { padding: 0; width: 1%; }
+th[draggable="true"] { cursor: grab; }
+th.zieht { opacity: .4; }
+th.ziel { box-shadow: inset 3px 0 0 var(--akzent); }
+.einstellmenue { position: fixed; z-index: 1000; background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 8px; padding: 8px; min-width: 240px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; box-shadow: 0 8px 24px #000a; }
+.einstellmenue .em-titel { font-weight: 600; padding: 2px 6px 8px; }
+.einstellmenue .em-zeile { display: flex; align-items: center; gap: 4px; padding: 1px 2px; border-radius: 5px; }
+.einstellmenue .em-zeile:hover { background: #ffffff0a; }
+.einstellmenue .em-zeile label { flex: 1; display: flex; align-items: center; gap: 8px; padding: 5px 4px; cursor: pointer; white-space: nowrap; }
+.einstellmenue .em-zeile button { padding: 1px 7px; font-size: 11px; background: transparent; }
+.einstellmenue .em-zeile button:disabled { opacity: .25; cursor: default; }
+.einstellmenue .em-fuss { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--linie2); margin-top: 8px; padding: 8px 4px 0; }
+.diagramm .legende { flex-wrap: wrap; row-gap: 4px; }
+.diagramm g.marke-d:hover line:first-of-type { stroke-width: 3; opacity: 1; }

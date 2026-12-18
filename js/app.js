@@ -77,56 +77,213 @@
   const zeitMerken = () => localStorage.setItem('depot.zeit', JSON.stringify(Z.zeit));
 
   // ---------- Tabellen (sortierbar) ----------
+  // Spalten-Einstellung je Tabelle: { reihe: [Spalten-IDs in Wunschreihenfolge], an: [eingeblendet], aus: [ausgeblendet] }
+  const spaltenCfg = name => { try { return JSON.parse(localStorage.getItem('depot.spalten.' + name)) || {}; } catch { return {}; } };
+  const spaltenCfgSetzen = (name, c) => c ? localStorage.setItem('depot.spalten.' + name, JSON.stringify(c)) : localStorage.removeItem('depot.spalten.' + name);
+  const SPALTEN = {};   // zuletzt gezeichnete Spalten je Tabelle (für das Zahnrad-Menü)
+  /**
+   * Spalte: { t: Titel, id?, w: Wert (zum Sortieren), a?: Anzeige-HTML, k?: CSS-Klasse, z?: rechtsbündig, pc?: nur am PC,
+   *           aus?: anfangs ausgeblendet, tip?: Erklärung, fest?: immer sichtbar am Ende (nicht wählbar) }
+   * opt.fuss: Fußzeile, Einträge in der Reihenfolge der übergebenen Spalten.
+   */
   function tabelle(name, spalten, zeilen, opt = {}) {
-    const s = Z.sort[name] || opt.sort || { i: 0, auf: false };
-    const sp = spalten[s.i];
+    const alle = spalten.map((c, i) => ({ ...c, id: c.id || c.t || '_' + i, std: i, fw: opt.fuss ? opt.fuss[i] : undefined }));
+    const cfg = spaltenCfg(name);
+    // Reihenfolge: gespeicherte Reihe, neue Spalten an ihrer Standardstelle; feste Spalten ans Ende
+    let reihe = (cfg.reihe || []).map(id => alle.find(c => c.id === id && !c.fest)).filter(Boolean);
+    for (const c of alle) if (!c.fest && !reihe.includes(c)) reihe.splice(Math.min(c.std, reihe.length), 0, c);
+    reihe = reihe.concat(alle.filter(c => c.fest));
+    const sichtbar = c => c.fest || ((cfg.an || []).includes(c.id) ? true : (cfg.aus || []).includes(c.id) ? false : !c.aus);
+    SPALTEN[name] = reihe.filter(c => !c.fest).map(c => ({ id: c.id, t: c.t, tip: c.tip, an: sichtbar(c), pc: c.pc }));
+    const sp = reihe.filter(sichtbar);
+    const std = opt.sort || { i: 0, auf: false };
+    let s = Z.sort[name] || { id: alle[std.i].id, auf: std.auf };
+    let sc = sp.find(c => c.id === s.id) || sp.find(c => c.id === alle[std.i].id) || sp[0];
+    if (sc.id !== s.id) s = { id: sc.id, auf: std.auf };
     const sortiert = zeilen.slice().sort((a, b) => {
-      const x = sp.w(a), y = sp.w(b);
+      const x = sc.w(a), y = sc.w(b);
       const r = typeof x === 'string' ? x.localeCompare(y, 'de') : (x ?? -Infinity) - (y ?? -Infinity);
       return s.auf ? r : -r;
     });
-    const kopf = spalten.map((c, i) => `<th data-tab="${name}" data-i="${i}" class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${i === s.i ? 'sortiert' + (s.auf ? ' auf' : '') : ''}">${c.t}</th>`).join('');
-    const koerper = sortiert.map(r => `<tr ${opt.klick ? `class="klickbar" data-ziel="${opt.klick(r)}"` : ''}>${spalten.map(c => `<td class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${c.k ? c.k(r) : ''}">${c.a ? c.a(r) : esc(c.w(r))}</td>`).join('')}</tr>`).join('');
-    const fuss = opt.fuss ? `<tfoot><tr>${spalten.map((c, i) => `<td class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${opt.fuss[i] && opt.fuss[i].k ? opt.fuss[i].k : ''}">${opt.fuss[i] ? (opt.fuss[i].a ?? opt.fuss[i]) : ''}</td>`).join('')}</tr></tfoot>` : '';
+    const kl = c => (c.z ? 'z ' : '') + (c.pc ? 'nurpc ' : '');
+    const kopf = sp.map(c => `<th ${c.fest ? '' : `data-tab="${name}"`} data-id="${esc(c.id)}" ${c.fest ? '' : 'draggable="true"'} ${c.tip ? `title="${esc(c.tip)}"` : ''} class="${kl(c)}${c.id === s.id ? 'sortiert' + (s.auf ? ' auf' : '') : ''}">${c.t}</th>`).join('')
+      + `<th class="zahnrad-th"><button class="zahnrad" data-spalten="${name}" title="Spalten auswählen und anordnen" aria-label="Spalten auswählen und anordnen">⚙</button></th>`;
+    const koerper = sortiert.map(r => `<tr ${opt.klick ? `class="klickbar" data-ziel="${opt.klick(r)}"` : ''}>${sp.map(c => `<td class="${kl(c)}${c.k ? c.k(r) : ''}">${c.a ? c.a(r) : esc(c.w(r))}</td>`).join('')}<td class="zahnrad-td"></td></tr>`).join('');
+    const fuss = opt.fuss ? `<tfoot><tr>${sp.map((c, i) => { const f = c.fw === 'Summe' ? (i === 0 ? 'Summe' : '') : (i === 0 && !(c.fw && (c.fw.a || typeof c.fw === 'number'))) ? 'Summe' : c.fw; return `<td class="${kl(c)}${f && f.k ? f.k : ''}">${f ? (f.a ?? f) : ''}</td>`; }).join('')}<td class="zahnrad-td"></td></tr></tfoot>` : '';
     return `<div class="tabelle-rahmen${opt.fuellen ? ' fuellen' : ''}"><table><thead><tr>${kopf}</tr></thead><tbody>${koerper}</tbody>${fuss}</table></div>`;
   }
   function tabellenVerbinden() {
-    document.querySelectorAll('th[data-tab]').forEach(th => th.onclick = () => {
-      const n = th.dataset.tab, i = +th.dataset.i, alt = Z.sort[n];
-      Z.sort[n] = { i, auf: alt && alt.i === i ? !alt.auf : false };
-      zeigen();
+    document.querySelectorAll('th[data-tab]').forEach(th => {
+      th.onclick = () => {
+        const n = th.dataset.tab, id = th.dataset.id, alt = Z.sort[n];
+        Z.sort[n] = { id, auf: alt && alt.id === id ? !alt.auf : false };
+        zeigen();
+      };
+      // Spalten am Kopf an eine andere Stelle ziehen
+      th.ondragstart = e => { e.dataTransfer.setData('text/plain', th.dataset.tab + '|' + th.dataset.id); e.dataTransfer.effectAllowed = 'move'; th.classList.add('zieht'); };
+      th.ondragend = () => { th.classList.remove('zieht'); document.querySelectorAll('th.ziel').forEach(x => x.classList.remove('ziel')); };
+      th.ondragover = e => { e.preventDefault(); th.classList.add('ziel'); };
+      th.ondragleave = () => th.classList.remove('ziel');
+      th.ondrop = e => {
+        e.preventDefault(); th.classList.remove('ziel');
+        const [n, id] = e.dataTransfer.getData('text/plain').split('|');
+        if (n !== th.dataset.tab || id === th.dataset.id) return;
+        spalteVerschieben(n, id, SPALTEN[n].findIndex(c => c.id === th.dataset.id)); zeigen();
+      };
     });
+    document.querySelectorAll('[data-spalten]').forEach(b => b.onclick = e => { e.stopPropagation(); spaltenMenue(b.dataset.spalten, b); });
     document.querySelectorAll('tr[data-ziel]').forEach(tr => tr.onclick = () => { location.hash = tr.dataset.ziel; });
+  }
+  /** Spalte id an die Stelle ziel (Index in der Gesamtreihe) setzen – beim Ziehen landet sie dort, wo die Zielspalte war */
+  function spalteVerschieben(name, id, ziel) {
+    const cfg = spaltenCfg(name), ids = SPALTEN[name].map(c => c.id).filter(x => x !== id);
+    ids.splice(Math.max(0, Math.min(ziel, ids.length)), 0, id);
+    spaltenCfgSetzen(name, { ...cfg, reihe: ids });
+  }
+  function spaltenSichtbar(name, id, an) {
+    const cfg = spaltenCfg(name);
+    const ohne = l => (l || []).filter(x => x !== id);
+    spaltenCfgSetzen(name, { ...cfg, an: an ? ohne(cfg.an).concat(id) : ohne(cfg.an), aus: an ? ohne(cfg.aus) : ohne(cfg.aus).concat(id) });
+  }
+  /** Zahnrad-Menü einer Tabelle: Spalten an-/abhaken und mit ▲▼ verschieben */
+  function spaltenMenue(name, anker) {
+    const zeichnen = m => {
+      const l = SPALTEN[name] || [];
+      m.innerHTML = `<div class="em-titel">Spalten</div>
+        <div class="em-liste">${l.map((c, i) => `<div class="em-zeile" data-id="${esc(c.id)}">
+          <label ${c.tip ? `title="${esc(c.tip)}"` : ''}><input type="checkbox" ${c.an ? 'checked' : ''}> ${esc(c.t)}${c.pc ? ' <span class="leise klein">(PC)</span>' : ''}</label>
+          <button type="button" data-hoch ${i ? '' : 'disabled'} title="nach links">▲</button><button type="button" data-runter ${i < l.length - 1 ? '' : 'disabled'} title="nach rechts">▼</button></div>`).join('')}</div>
+        <div class="em-fuss"><span class="leise klein">Tipp: Spaltenköpfe lassen sich auch ziehen.</span><button type="button" data-std>Standard</button></div>`;
+      m.querySelectorAll('.em-zeile').forEach(z => {
+        const id = z.dataset.id, l2 = SPALTEN[name], i = l2.findIndex(c => c.id === id);
+        z.querySelector('input').onchange = e => { spaltenSichtbar(name, id, e.target.checked); neu(); };
+        z.querySelector('[data-hoch]').onclick = () => { spalteVerschieben(name, id, i - 1); neu(); };
+        z.querySelector('[data-runter]').onclick = () => { spalteVerschieben(name, id, i + 1); neu(); };
+      });
+      m.querySelector('[data-std]').onclick = () => { spaltenCfgSetzen(name, null); neu(); };
+    };
+    const neu = () => { zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false; zeichnen(m); };
+    const m = einstellMenue(anker, 'spalten');
+    zeichnen(m);
+  }
+  /** Schwebendes Einstellungs-Menü neben einem Knopf; schließt bei Klick daneben oder Esc */
+  function einstellMenue(anker, art) {
+    const alt = document.getElementById('einstellMenue'); if (alt) alt.zu();
+    const m = document.createElement('div'); m.id = 'einstellMenue'; m.className = 'einstellmenue ' + art;
+    document.body.appendChild(m);
+    const r = anker.getBoundingClientRect();
+    const setzen = () => { m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8) + 'px'; m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px'; };
+    new ResizeObserver(setzen).observe(m);
+    const aussen = e => { if (!m.contains(e.target) && !e.target.closest('[data-spalten],[data-diagramm]')) m.zu(); };
+    const taste = e => { if (e.key === 'Escape') m.zu(); };
+    m.zu = () => { m.remove(); removeEventListener('mousedown', aussen, true); removeEventListener('keydown', taste, true); removeEventListener('hashchange', m.zu); };
+    setTimeout(() => { addEventListener('mousedown', aussen, true); addEventListener('keydown', taste, true); addEventListener('hashchange', m.zu); });
+    return m;
   }
   const fussZahl = (n, f = eur) => ({ a: f(n), k: farbe(n) });
 
   // ---------- Diagramm ----------
-  function diagramm(punkte, kurs) {
+  // Einstellungen je Diagramm (Zahnrad): [Schlüssel, Text, Standard]
+  const DIA_OPT = {
+    ueb: [['einstand', 'Eingesetztes Kapital (Einstand)', true], ['kaeufe', 'Käufe markieren', false], ['verkaeufe', 'Verkäufe markieren', false], ['dividenden', 'Dividenden markieren', false]],
+    wp: [['kaeufe', 'Käufe markieren', true], ['verkaeufe', 'Verkäufe markieren', true], ['einstand', 'Einstandskurs (FIFO)', true], ['sma200', '200-Tage-Linie (gleitender Durchschnitt)', true],
+      ['sma50', '50-Tage-Linie', false], ['dividenden', 'Dividenden markieren', false]]
+  };
+  const diaOpt = art => { let g = {}; try { g = JSON.parse(localStorage.getItem('depot.diagramm.' + art)) || {}; } catch { } return Object.fromEntries(DIA_OPT[art].map(([k, , s]) => [k, k in g ? g[k] : s])); };
+  const FARBE = { wert: '#4c9be8', einstand: '#e9897e', kapital: '#9b9b9b', kauf: '#4caf6e', verkauf: '#e5534b', dividende: '#d8b35a', sma200: '#b07cd8', sma50: '#5ec8c0' };
+  /**
+   * Linien-/Flächendiagramm mit Zeitachse.
+   *  punkte: [{datum, wert, kosten?}] · opt: { kurs: Kursdiagramm, art: 'ueb'|'wp' (Zahnrad), kosten: Einstandslinie zeigen,
+   *  linien: [{name, farbe, punkte:[{datum, wert|null}], stufe, strich}], marken: [{datum, farbe, titel}] }
+   */
+  function diagramm(punkte, opt = {}) {
     if (punkte.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
+    const kurs = !!opt.kurs, linien = opt.linien || [], marken = opt.marken || [];
     const B = 1000, H = 260, L = 64, U = 24, O = 10;
-    const hoch = Math.max(...punkte.map(p => Math.max(p.wert, kurs ? 0 : p.kosten))), tief = kurs ? Math.min(...punkte.map(p => p.wert)) : 0;
+    const e0 = R.epoch(punkte[0].datum), e1 = Math.max(R.epoch(punkte[punkte.length - 1].datum), e0 + 1);
+    const werte = punkte.map(p => p.wert).concat(!kurs && opt.kosten ? punkte.map(p => p.kosten) : [], ...linien.map(l => l.punkte.map(p => p.wert).filter(v => v != null)));
+    const hoch = Math.max(...werte), tief = kurs ? Math.min(...werte) : 0;
     const min = kurs ? tief - (hoch - tief) * 0.08 : 0, max = (kurs ? hoch + (hoch - tief) * 0.08 : hoch * 1.05) || 1;
-    const x = i => L + (B - L - 8) * i / (punkte.length - 1), y = v => O + (H - O - U) * (1 - (v - min) / (max - min));
-    const pfad = f => punkte.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(f(p)).toFixed(1)).join(' ');
-    const flaeche = pfad(p => p.wert) + ` L${x(punkte.length - 1)} ${y(min)} L${x(0)} ${y(min)} Z`;
-    const schritte = 4, linien = [];
-    for (let k = 0; k <= schritte; k++) {
-      const v = min + (max - min) * k / schritte;
-      linien.push(`<line x1="${L}" x2="${B - 8}" y1="${y(v)}" y2="${y(v)}" stroke="#2e2e2e"/><text x="${L - 6}" y="${y(v) + 4}" fill="#8a8a8a" font-size="11" text-anchor="end">${kurs ? nf2.format(v) : nf0.format(v / 1000) + ' T€'}</text>`);
+    const x = d => L + (B - L - 8) * (R.epoch(d) - e0) / (e1 - e0), y = v => O + (H - O - U) * (1 - (v - min) / (max - min));
+    const pfad = (pp, f, stufe) => {
+      let s = '', an = false, vy = 0;
+      for (const p of pp) {
+        const v = f(p);
+        if (v == null || !isFinite(v)) { an = false; continue; }
+        const px = Math.min(Math.max(x(p.datum), L), B - 8).toFixed(1), py = y(v).toFixed(1);
+        s += !an ? `M${px} ${py}` : stufe ? ` H${px} V${py}` : ` L${px} ${py}`;
+        an = true; vy = py;
+      }
+      return s;
+    };
+    const flaeche = pfad(punkte, p => p.wert) + ` L${x(punkte[punkte.length - 1].datum)} ${y(min)} L${x(punkte[0].datum)} ${y(min)} Z`;
+    const gitter = [];
+    for (let k = 0; k <= 4; k++) {
+      const v = min + (max - min) * k / 4;
+      gitter.push(`<line x1="${L}" x2="${B - 8}" y1="${y(v)}" y2="${y(v)}" stroke="#2e2e2e"/><text x="${L - 6}" y="${y(v) + 4}" fill="#8a8a8a" font-size="11" text-anchor="end">${kurs ? nf2.format(v) : nf0.format(v / 1000) + ' T€'}</text>`);
     }
-    const jahre = []; let letzt = '';
-    punkte.forEach((p, i) => {
-      const spanne = R.epoch(punkte[punkte.length - 1].datum) - R.epoch(punkte[0].datum);
-      const key = spanne > 900 ? p.datum.slice(0, 4) : p.datum.slice(0, 7);
-      if (key !== letzt && i > 0) jahre.push(`<text x="${x(i)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${spanne > 900 ? key : key.slice(5) + '/' + key.slice(2, 4)}</text>`);
-      letzt = key;
-    });
-    const jahreDuenn = jahre.filter((_, i, a) => a.length < 14 || i % Math.ceil(a.length / 12) === 0);
-    return `<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${linien.join('')}${jahreDuenn.join('')}
-      <path d="${flaeche}" fill="rgba(76,155,232,.18)"/><path d="${pfad(p => p.wert)}" fill="none" stroke="#4c9be8" stroke-width="2" vector-effect="non-scaling-stroke"/>
-      ${kurs ? '' : `<path d="${pfad(p => p.kosten)}" fill="none" stroke="#9b9b9b" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`}</svg>
-      <div class="legende">${kurs ? '<span><i style="background:#4c9be8"></i>Kurs in €</span>' : '<span><i style="background:#4c9be8"></i>Depotwert</span><span><i style="background:#9b9b9b"></i>Eingesetztes Kapital (Einstand)</span>'}</div>`;
+    // Zeitachse: Jahre (lange Zeiträume) bzw. Monate
+    const spanne = e1 - e0, ticks = [];
+    const start = new Date(e0 * 86400000);
+    for (let d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)); R.epoch(d.toISOString().slice(0, 10)) <= e1; d.setUTCMonth(d.getUTCMonth() + 1)) {
+      const iso = d.toISOString().slice(0, 10);
+      if (spanne > 900 ? iso.slice(5, 7) === '01' : true) ticks.push(iso);
+    }
+    if (spanne <= 45) { ticks.length = 0; for (let e = e0 + 1; e <= e1; e++) { const iso = R.datumAus(e); if (new Date(e * 86400000).getUTCDay() === 1 || spanne <= 10) ticks.push(iso); } }
+    const duenn = ticks.filter((_, i, a) => a.length <= 12 || i % Math.ceil(a.length / 12) === 0);
+    const achse = duenn.map(t => `<line x1="${x(t)}" x2="${x(t)}" y1="${O}" y2="${H - U}" stroke="#262626"/><text x="${x(t)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${spanne > 900 ? t.slice(0, 4) : spanne > 45 ? t.slice(5, 7) + '/' + t.slice(2, 4) : t.slice(8, 10) + '.' + t.slice(5, 7) + '.'}</text>`).join('');
+    // senkrechte Marken (Käufe, Verkäufe, Dividenden) mit Tooltip
+    const mk = marken.filter(m => R.epoch(m.datum) >= e0 && R.epoch(m.datum) <= e1).map(m => `<g class="marke-d"><title>${esc(m.titel)}</title>
+      <line x1="${x(m.datum)}" x2="${x(m.datum)}" y1="${O}" y2="${H - U}" stroke="${m.farbe}" stroke-width="1.5" ${m.strich ? 'stroke-dasharray="3 3"' : ''} vector-effect="non-scaling-stroke" opacity=".85"/>
+      <line x1="${x(m.datum)}" x2="${x(m.datum)}" y1="${O}" y2="${H - U}" stroke="transparent" stroke-width="9"/></g>`).join('');
+    const lin = linien.map(l => `<path d="${pfad(l.punkte, p => p.wert, l.stufe)}" fill="none" stroke="${l.farbe}" stroke-width="1.6" ${l.strich ? `stroke-dasharray="${l.strich}"` : ''} vector-effect="non-scaling-stroke"/>`).join('');
+    const legende = [kurs ? [FARBE.wert, 'Kurs in €'] : [FARBE.wert, 'Depotwert'], ...(!kurs && opt.kosten ? [[FARBE.kapital, 'Eingesetztes Kapital (Einstand)']] : []), ...linien.map(l => [l.farbe, l.name]),
+      ...[...new Map(marken.map(m => [m.art, m])).values()].map(m => [m.farbe, m.art])].map(([f, t]) => `<span><i style="background:${f}"></i>${esc(t)}</span>`).join('');
+    return `${opt.art ? `<button class="zahnrad dia" data-diagramm="${opt.art}" title="Diagramm einstellen" aria-label="Diagramm einstellen">⚙</button>` : ''}
+      <svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse}
+      <path d="${flaeche}" fill="rgba(76,155,232,.16)"/>${mk}<path d="${pfad(punkte, p => p.wert)}" fill="none" stroke="${FARBE.wert}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      ${!kurs && opt.kosten ? `<path d="${pfad(punkte, p => p.kosten)}" fill="none" stroke="${FARBE.kapital}" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>` : ''}${lin}</svg>
+      <div class="legende">${legende}</div>`;
   }
+  function diagrammVerbinden() {
+    document.querySelectorAll('[data-diagramm]').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const art = b.dataset.diagramm, m = einstellMenue(b, 'diagramm');
+      const zeichnen = () => {
+        const o = diaOpt(art);
+        m.innerHTML = `<div class="em-titel">Diagramm</div><div class="em-liste">${DIA_OPT[art].map(([k, t]) => `<div class="em-zeile"><label><input type="checkbox" data-k="${k}" ${o[k] ? 'checked' : ''}> ${esc(t)}</label></div>`).join('')}</div>
+          <div class="em-fuss"><span class="leise klein">Marken zeigen beim Darüberfahren Details.</span><button type="button" data-std>Standard</button></div>`;
+        m.querySelectorAll('[data-k]').forEach(c => c.onchange = () => { localStorage.setItem('depot.diagramm.' + art, JSON.stringify({ ...diaOpt(art), [c.dataset.k]: c.checked })); neu(); });
+        m.querySelector('[data-std]').onclick = () => { localStorage.removeItem('depot.diagramm.' + art); neu(); };
+      };
+      const neu = () => { zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false; zeichnen(); };
+      zeichnen();
+    });
+  }
+  /** Marken für Käufe/Verkäufe/Dividenden (je Tag zusammengefasst) */
+  function buchungsMarken(liste, o, mitName) {
+    const gruppen = new Map();
+    for (const b of liste) {
+      const g = b.art === 'kauf' || b.art === 'einlieferung' ? 'kaeufe' : b.art === 'verkauf' || b.art === 'auslieferung' ? 'verkaeufe' : b.art === 'dividende' ? 'dividenden' : null;
+      if (!g || !o[g]) continue;
+      const k = g + b.datum; if (!gruppen.has(k)) gruppen.set(k, { g, datum: b.datum, l: [] });
+      gruppen.get(k).l.push(b);
+    }
+    const info = { kaeufe: ['Kauf', FARBE.kauf], verkaeufe: ['Verkauf', FARBE.verkauf], dividenden: ['Dividende', FARBE.dividende] };
+    return [...gruppen.values()].map(({ g, datum, l }) => ({
+      datum, farbe: info[g][1], strich: g === 'dividenden', art: { kaeufe: 'Käufe', verkaeufe: 'Verkäufe', dividenden: 'Dividenden' }[g],
+      titel: `${info[g][0]} am ${datumDE(datum)}\n` + l.map(b => (mitName ? wpName(b.wp) + ': ' : '') + (b.stueck && g !== 'dividenden' ? `${stk(b.stueck)} Stk. zu ${eur(b.betrag / b.stueck)} = ` : '') + eur(b.betrag)
+        + (b.gebuehren ? ` (Gebühren ${eur(b.gebuehren)})` : '')).slice(0, 12).join('\n') + (l.length > 12 ? `\n… und ${l.length - 12} weitere` : '')
+    }));
+  }
+
+  // Rendite-Kennzahlen als zuschaltbare Spalten (r.kz aus Rechnen.kennzahlen)
+  const KZ_SPALTEN = [
+    { id: 'izf', t: 'IZF', z: 1, aus: 1, tip: 'Interner Zinsfuß p. a. (geldgewichtet) – berücksichtigt, wann wie viel Geld investiert war', w: r => r.kz && r.kz.izf, a: r => proz(r.kz && r.kz.izf), k: r => farbe((r.kz && r.kz.izf) || 0) },
+    { id: 'ttwror', t: 'TTWROR', z: 1, aus: 1, tip: 'Zeitgewichtete Rendite (True Time-Weighted Rate of Return) – Käufe/Verkäufe verzerren sie nicht', w: r => r.kz && r.kz.ttwror, a: r => proz(r.kz && r.kz.ttwror), k: r => farbe((r.kz && r.kz.ttwror) || 0) },
+    { id: 'ttwrorPa', t: 'TTWROR p. a.', z: 1, aus: 1, tip: 'Zeitgewichtete Rendite pro Jahr', w: r => r.kz && r.kz.ttwrorPa, a: r => proz(r.kz && r.kz.ttwrorPa), k: r => farbe((r.kz && r.kz.ttwrorPa) || 0) }
+  ];
+  const kzFuss = kz => [{ a: proz(kz.izf), k: farbe(kz.izf || 0) }, { a: proz(kz.ttwror), k: farbe(kz.ttwror || 0) }, { a: proz(kz.ttwrorPa), k: farbe(kz.ttwrorPa || 0) }];
 
   // ---------- Ansichten ----------
   function uebersicht() {
@@ -148,9 +305,13 @@
     }
     R.durchrechnen(Z.daten, zr.bis).ertraege.forEach(x => { if (x.datum >= zr.von && x.datum <= zr.bis && (!df || (x.depot && df.includes(x.depot)))) add(x.wp, 'div', x.betrag); });
     const zrListe = [...jeWp.values()].map(w => ({ ...w, gewinn: w.wertBis - w.wertVon - w.zu + w.ab + w.div, basis: w.wertVon + w.zu }))
-      .map(w => ({ ...w, prozent: w.basis > 0 ? w.gewinn / w.basis : null })).filter(w => Math.abs(w.gewinn) > 0.005 || w.wertBis > 0);
+      .map(w => ({ ...w, prozent: w.basis > 0 ? w.gewinn / w.basis : null, kz: R.kennzahlen(Z.daten, zr.von, zr.bis, df, w.wp) }))
+      .filter(w => Math.abs(w.gewinn) > 0.005 || w.wertBis > 0);
+    const kzAlle = R.kennzahlen(Z.daten, zr.von, zr.bis, df, null);
 
     const punkte = R.verlauf(Z.daten, zr.von, zr.bis, df, 140);
+    const dOpt = diaOpt('ueb');
+    const marken = buchungsMarken(Z.daten.buchungen.filter(b => b.wp && b.datum >= zr.von && b.datum <= zr.bis && (!df || !b.depot || df.includes(b.depot))), dOpt, true);
     const h = heute();
     let heuteHtml = '';
     if (h) {
@@ -170,7 +331,7 @@
         <div class="kachel"><div class="titel">Käufe / Verkäufe</div><div class="wert">${eur0(e.zufluss)}</div><div class="unter">Verkäufe: ${eur0(e.abfluss)}</div></div>
         <div class="kachel"><div class="titel">Gewinn seit Kauf (Bestand)</div><div class="wert ${farbe(wert - kosten)}">${eur(wert - kosten, true)}</div><div class="unter">${proz(kosten ? (wert - kosten) / kosten : null)} auf ${eur0(kosten)} Einstand</div></div>
       </div>
-      <h2>Verlauf</h2><div class="karte diagramm">${diagramm(punkte)}</div>
+      <h2>Verlauf</h2><div class="karte diagramm">${diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div>
       <h2>Wertpapiere im Zeitraum</h2>
       ${tabelle('zr', [
         { t: 'Wertpapier', w: r => wpName(r.wp), k: () => 'name' },
@@ -180,11 +341,12 @@
         { t: 'Dividenden', z: 1, pc: 1, w: r => r.div, a: r => r.div ? eur(r.div) : '' },
         { t: 'Wert Ende', z: 1, w: r => r.wertBis, a: r => eur(r.wertBis) },
         { t: 'Gewinn €', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
-        { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) }
+        { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
+        ...KZ_SPALTEN
       ], zrListe, { sort: { i: 6, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
-        fuss: ['Summe', fussZahl(e.wertVon), fussZahl(e.zufluss), fussZahl(e.abfluss), fussZahl(e.dividenden), fussZahl(e.wertBis), fussZahl(e.gewinn), { a: proz(e.prozent), k: farbe(e.gewinn) }] })}
-      <p class="leise klein">Absoluter Gewinn = Wert am Ende − Wert am Anfang − Käufe + Verkäufe + Dividenden. Prozent = Gewinn ÷ (Wert am Anfang + Käufe im Zeitraum).</p>`;
-    zeitwahlVerbinden(); tabellenVerbinden();
+        fuss: ['Summe', fussZahl(e.wertVon), fussZahl(e.zufluss), fussZahl(e.abfluss), fussZahl(e.dividenden), fussZahl(e.wertBis), fussZahl(e.gewinn), { a: proz(e.prozent), k: farbe(e.gewinn) }, ...kzFuss(kzAlle)] })}
+      <p class="leise klein">Absoluter Gewinn = Wert am Ende − Wert am Anfang − Käufe + Verkäufe + Dividenden. Prozent = Gewinn ÷ (Wert am Anfang + Käufe im Zeitraum). Weitere Spalten (IZF, TTWROR) über ⚙ oben rechts in der Tabelle.</p>`;
+    zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 
   function bestaende() {
@@ -194,6 +356,11 @@
     const h = heute() || {};
     best.forEach(b => { const x = h[b.wp]; b.heute = x ? (x.kurs - x.vortag) / x.vortag : null; b.heuteEur = x ? b.stueck * (x.kurs - x.vortag) : null; });
     const heuteSumme = best.reduce((s, b) => s + (b.heuteEur || 0), 0);
+    // Kennzahlen seit dem ersten Kauf des jeweiligen Wertpapiers (Summe: seit dem ersten Kauf überhaupt)
+    const erster = new Map(); for (const b of Z.daten.buchungen) if (b.wp && !erster.has(b.wp) && (b.art === 'kauf' || b.art === 'einlieferung') && (!df || df.includes(b.depot))) erster.set(b.wp, b.datum);
+    best.forEach(b => { b.kz = R.kennzahlen(Z.daten, erster.get(b.wp) || Z.stichtag, Z.stichtag, df, b.wp); b.gesamtEur = b.gewinn + b.dividenden; b.gesamtProz = b.kosten ? b.gesamtEur / b.kosten : null; });
+    const imBest = new Set(best.map(b => b.wp));
+    const kzSumme = R.kennzahlen(Z.daten, [...imBest].map(w => erster.get(w)).filter(Boolean).sort()[0] || Z.stichtag, Z.stichtag, df, imBest);
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
       ${tabelle('best', [
         { t: 'Wertpapier', w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs ? '<span class="marke-leise">ohne Kurs</span>' : ''), k: () => 'name' },
@@ -208,10 +375,14 @@
         { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
         { t: 'Dividenden', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
         { t: 'Käufe', z: 1, pc: 1, w: r => r.posten },
-        { t: 'Anteil', pc: 1, w: r => r.wert, a: r => `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` }
+        { t: 'Anteil', pc: 1, w: r => r.wert, a: r => `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` },
+        { id: 'gesamtEur', t: 'Gewinn inkl. Div. €', z: 1, aus: 1, tip: 'Kursgewinn + erhaltene Dividenden', w: r => r.gesamtEur, a: r => eur(r.gesamtEur, true), k: r => farbe(r.gesamtEur) },
+        { id: 'gesamtProz', t: 'Gewinn inkl. Div. %', z: 1, aus: 1, tip: '(Kursgewinn + Dividenden) ÷ Kosten', w: r => r.gesamtProz, a: r => proz(r.gesamtProz), k: r => farbe(r.gesamtEur) },
+        ...KZ_SPALTEN.map(c => ({ ...c, tip: c.tip + ' – seit dem ersten Kauf' }))
       ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
-        fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, ''] })}
-      <p class="leise klein">Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau.</p>`;
+        fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, '',
+          fussZahl(summe - kosten + div), { a: proz(kosten ? (summe - kosten + div) / kosten : null), k: farbe(summe - kosten + div) }, ...kzFuss(kzSumme)] })}
+      <p class="leise klein">Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau. Weitere Spalten (z. B. IZF, TTWROR, Gewinn inkl. Dividenden) und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
     zeitwahlVerbinden(); tabellenVerbinden();
   }
 
@@ -287,12 +458,27 @@
     const k = R.kursAm(Z.daten, id, Z.stichtag);
     const depotsMit = [...new Set(lose.map(p => p.depot))];
     const buchungen = Z.daten.buchungen.filter(b => b.wp === id).reverse();
+    const dOpt = diaOpt('wp');
+    const sma200 = dOpt.sma200 ? R.gleitend(Z.daten, id, 200) : null, sma50 = dOpt.sma50 ? R.gleitend(Z.daten, id, 50) : null;
     const kursPunkte = (() => {
       const kk = Z.daten.kurse[id]; if (!kk) return [];
       const v = R.epoch(zr.von), b = R.epoch(zr.bis), r = [];
-      for (let i = 0; i < kk.d.length; i++) if (kk.d[i] >= v && kk.d[i] <= b) r.push({ datum: R.datumAus(kk.d[i]), wert: kk.c[i], kosten: 0 });
-      const schritt = Math.max(1, Math.floor(r.length / 200)); return r.filter((_, i) => i % schritt === 0 || i === r.length - 1);
+      for (let i = 0; i < kk.d.length; i++) if (kk.d[i] >= v && kk.d[i] <= b)
+        r.push({ datum: R.datumAus(kk.d[i]), wert: kk.c[i], kosten: 0, s200: sma200 && sma200(i), s50: sma50 && sma50(i) });
+      const schritt = Math.max(1, Math.floor(r.length / 300)); return r.filter((_, i) => i % schritt === 0 || i === r.length - 1);
     })();
+    const diaLinien = [];
+    if (dOpt.einstand && kursPunkte.length > 1) {
+      // Einstandskurs (FIFO) als Treppe: ändert sich bei jedem Kauf/Verkauf
+      const einstandAm = t => { const l = R.durchrechnen(Z.daten, t).lose.filter(p => p.wp === id && (!df || df.includes(p.depot))); const s = l.reduce((a, p) => a + p.stueck, 0); return s > 1e-9 ? l.reduce((a, p) => a + p.kosten, 0) / s : null; };
+      const tage = [...new Set(Z.daten.buchungen.filter(b => b.wp === id && b.stueck && b.datum >= zr.von && b.datum <= zr.bis && b.art !== 'dividende').map(b => b.datum))];
+      const pp = [{ datum: kursPunkte[0].datum, wert: einstandAm(R.plusTage(kursPunkte[0].datum, 0)) }, ...tage.map(t => ({ datum: t, wert: einstandAm(t) }))];
+      pp.push({ datum: kursPunkte[kursPunkte.length - 1].datum, wert: pp[pp.length - 1].wert });
+      diaLinien.push({ name: 'Einstandskurs (FIFO)', farbe: FARBE.einstand, punkte: pp, stufe: true });
+    }
+    if (sma200) diaLinien.push({ name: '200-Tage-Linie', farbe: FARBE.sma200, punkte: kursPunkte.map(p => ({ datum: p.datum, wert: p.s200 })) });
+    if (sma50) diaLinien.push({ name: '50-Tage-Linie', farbe: FARBE.sma50, punkte: kursPunkte.map(p => ({ datum: p.datum, wert: p.s50 })) });
+    const diaMarken = buchungsMarken(Z.daten.buchungen.filter(b => b.wp === id && (!df || !b.depot || df.includes(b.depot))), dOpt, false);
     inhalt().innerHTML = `<p><a href="#bestaende">‹ Bestände</a></p>
       <h1>${esc(w.name)}</h1>
       <p class="leise">${[w.isin && 'ISIN ' + w.isin, w.wkn && 'WKN ' + w.wkn, w.ticker && 'Ticker ' + w.ticker, w.waehrung].filter(Boolean).map(esc).join(' · ')}</p>
@@ -303,14 +489,14 @@
         <div class="kachel"><div class="titel">Gewinn seit Kauf</div><div class="wert ${farbe(sum(p => p.gewinn))}">${eur(sum(p => p.gewinn), true)}</div><div class="unter">${proz(sum(p => p.kosten) ? sum(p => p.gewinn) / sum(p => p.kosten) : null)} · Dividenden/Steuern ${eur(sum(p => p.dividenden))}</div></div>
         <div class="kachel"><div class="titel">Gewinn im Zeitraum</div><div class="wert ${farbe(sum(p => p.zrGewinn))}">${eur(sum(p => p.zrGewinn), true)}</div><div class="unter">nur heutiger Bestand</div></div>
       </div>
-      ${kursPunkte.length > 1 ? `<h2>Kursverlauf</h2><div class="karte diagramm">${diagramm(kursPunkte, true)}</div>` : ''}
+      ${kursPunkte.length > 1 ? `<h2>Kursverlauf</h2><div class="karte diagramm">${diagramm(kursPunkte, { kurs: true, art: 'wp', linien: diaLinien, marken: diaMarken })}</div>` : ''}
       <h2>Jeder einzelne Kauf</h2>
       ${lose.length ? postenTabelle('wpPosten', lose, false, sum) : '<p class="leise">Kein Bestand mehr.</p>'}
       ${lose.length ? verkaufVorschauHtml(depotsMit) : ''}
       <h2>Buchungen</h2>
       ${buchungenTabelle('wpBuch', buchungen, false)}`;
     if (lose.length) verkaufVorschauVerbinden(id, alle);
-    zeitwahlVerbinden(); tabellenVerbinden();
+    zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 
   function verkaufVorschauHtml(depots) {
@@ -368,7 +554,7 @@
       { t: 'Steuern', z: 1, pc: 1, w: r => r.steuern, a: r => r.steuern ? eur(r.steuern) : '' },
       { t: 'Depot / Konto', pc: 1, w: r => r.depot ? depotName(r.depot) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
       { t: 'Notiz', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' },
-      ...(loeschbar ? [{ t: '', w: () => '', k: () => 'aktionen', a: r => `<button class="weg" data-bbearb="${esc(r.id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten">✎</button><button class="weg rot" data-bweg="${esc(r.id)}" title="Buchung löschen" aria-label="Buchung löschen">✕</button>` }] : [])
+      ...(loeschbar ? [{ t: '', id: '_aktion', fest: 1, w: () => '', k: () => 'aktionen', a: r => `<button class="weg" data-bbearb="${esc(r.id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten">✎</button><button class="weg rot" data-bweg="${esc(r.id)}" title="Buchung löschen" aria-label="Buchung löschen">✕</button>` }] : [])
     ], liste, { sort: { i: 0, auf: false }, fuellen });
   }
 
