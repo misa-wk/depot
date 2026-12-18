@@ -83,7 +83,7 @@
     const kopf = spalten.map((c, i) => `<th data-tab="${name}" data-i="${i}" class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${i === s.i ? 'sortiert' + (s.auf ? ' auf' : '') : ''}">${c.t}</th>`).join('');
     const koerper = sortiert.map(r => `<tr ${opt.klick ? `class="klickbar" data-ziel="${opt.klick(r)}"` : ''}>${spalten.map(c => `<td class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${c.k ? c.k(r) : ''}">${c.a ? c.a(r) : esc(c.w(r))}</td>`).join('')}</tr>`).join('');
     const fuss = opt.fuss ? `<tfoot><tr>${spalten.map((c, i) => `<td class="${c.z ? 'z ' : ''}${c.pc ? 'nurpc ' : ''}${opt.fuss[i] && opt.fuss[i].k ? opt.fuss[i].k : ''}">${opt.fuss[i] ? (opt.fuss[i].a ?? opt.fuss[i]) : ''}</td>`).join('')}</tr></tfoot>` : '';
-    return `<div class="tabelle-rahmen"><table><thead><tr>${kopf}</tr></thead><tbody>${koerper}</tbody>${fuss}</table></div>`;
+    return `<div class="tabelle-rahmen${opt.fuellen ? ' fuellen' : ''}"><table><thead><tr>${kopf}</tr></thead><tbody>${koerper}</tbody>${fuss}</table></div>`;
   }
   function tabellenVerbinden() {
     document.querySelectorAll('th[data-tab]').forEach(th => th.onclick = () => {
@@ -176,7 +176,7 @@
         { t: 'Wert Ende', z: 1, w: r => r.wertBis, a: r => eur(r.wertBis) },
         { t: 'Gewinn €', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
         { t: 'Gewinn %', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) }
-      ], zrListe, { sort: { i: 6, auf: false }, klick: r => '#wp/' + r.wp,
+      ], zrListe, { sort: { i: 6, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
         fuss: ['Summe', fussZahl(e.wertVon), fussZahl(e.zufluss), fussZahl(e.abfluss), fussZahl(e.dividenden), fussZahl(e.wertBis), fussZahl(e.gewinn), { a: proz(e.prozent), k: farbe(e.gewinn) }] })}
       <p class="leise klein">Absoluter Gewinn = Wert am Ende − Wert am Anfang − Käufe + Verkäufe + Dividenden. Prozent = Gewinn ÷ (Wert am Anfang + Käufe im Zeitraum).</p>`;
     zeitwahlVerbinden(); tabellenVerbinden();
@@ -204,7 +204,7 @@
         { t: 'Dividenden', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
         { t: 'Käufe', z: 1, pc: 1, w: r => r.posten },
         { t: 'Anteil', pc: 1, w: r => r.wert, a: r => `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` }
-      ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp,
+      ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
         fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, ''] })}
       <p class="leise klein">Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau.</p>`;
     zeitwahlVerbinden(); tabellenVerbinden();
@@ -234,12 +234,12 @@
     inhalt().innerHTML = `<h1>Einzelne Käufe</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="wpWahl"><option value="">Alle Wertpapiere</option>${wps.map(w => `<option value="${w}" ${w === wpFilter ? 'selected' : ''}>${esc(wpName(w))}</option>`).join('')}</select>
       <span class="leise klein">${lose.length} offene Käufe · „Zeitraum“-Spalten zeigen den Gewinn von ${datumDE(zr.von)} bis ${datumDE(zr.bis)} (bei späterem Kauf ab Kaufdatum)</span></div>
-      ${postenTabelle('posten', lose, !wpFilter, sum)}
+      ${postenTabelle('posten', lose, !wpFilter, sum, true)}
       <p class="leise klein"><span class="marke-alt">Altbestand</span> Kauf vor 2009 – Kursgewinne sind steuerfrei. „Gesamt“ = Kursgewinn + anteilige Dividenden. „p. a.“ = durchschnittlicher Zuwachs pro Jahr (ab 1 Jahr Haltedauer).</p>`;
     $('#wpWahl').onchange = e => { location.hash = e.target.value ? '#posten/' + e.target.value : '#posten'; };
     zeitwahlVerbinden(); tabellenVerbinden();
   }
-  function postenTabelle(name, lose, mitName, sum) {
+  function postenTabelle(name, lose, mitName, sum, fuellen) {
     const kosten = sum(p => p.kosten), wert = sum(p => p.wert), div = sum(p => p.dividenden), zrg = sum(p => p.zrGewinn);
     const spalten = [
       { t: 'Kaufdatum', w: r => r.datum, a: r => datumDE(r.datum) + (r.altbestand ? '<span class="marke-alt">Altbestand</span>' : '') },
@@ -269,7 +269,7 @@
         default: return '';
       }
     });
-    return tabelle(name, spalten, lose, { sort: { i: 0, auf: true }, klick: mitName ? (r => '#wp/' + r.wp) : null, fuss });
+    return tabelle(name, spalten, lose, { sort: { i: 0, auf: true }, klick: mitName ? (r => '#wp/' + r.wp) : null, fuss, fuellen });
   }
 
   function wertpapier(id) {
@@ -352,7 +352,7 @@
 
   const ARTNAME = { kauf: 'Kauf', verkauf: 'Verkauf', einlieferung: 'Einlieferung', auslieferung: 'Auslieferung', umbuchung: 'Depotwechsel', kontoumbuchung: 'Umbuchung',
     einlage: 'Einlage', entnahme: 'Entnahme', dividende: 'Dividende', zinsen: 'Zinsen', zinsbelastung: 'Zinsbelastung', steuer: 'Steuer', steuererstattung: 'Steuererstattung', gebuehr: 'Gebühr', gebuehrenerstattung: 'Gebührenerstattung' };
-  function buchungenTabelle(name, liste, mitWp) {
+  function buchungenTabelle(name, liste, mitWp, fuellen) {
     return tabelle(name, [
       { t: 'Datum', w: r => r.datum + r.zeit, a: r => datumDE(r.datum) },
       { t: 'Art', w: r => ARTNAME[r.art] || r.art },
@@ -363,7 +363,7 @@
       { t: 'Steuern', z: 1, pc: 1, w: r => r.steuern, a: r => r.steuern ? eur(r.steuern) : '' },
       { t: 'Depot / Konto', pc: 1, w: r => r.depot ? depotName(r.depot) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
       { t: 'Notiz', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' }
-    ], liste, { sort: { i: 0, auf: false } });
+    ], liste, { sort: { i: 0, auf: false }, fuellen });
   }
   function buchungen() {
     const zr = zeitraum();
@@ -372,7 +372,7 @@
     const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span></div>
-      ${buchungenTabelle('buch', liste, true)}`;
+      ${buchungenTabelle('buch', liste, true, true)}`;
     $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
     zeitwahlVerbinden(); tabellenVerbinden();
   }

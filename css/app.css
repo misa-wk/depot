@@ -49,7 +49,7 @@ h2 { font-size: 15px; margin: 22px 0 10px; font-weight: 600; color: #cfcfcf; }
 .zeitwahl .eigen input { padding: 3px 6px; font-size: 13px; }
 .zeitwahl select { padding: 4px 8px; font-size: 13px; margin-left: 8px; }
 
-.kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
 .kachel { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 8px; padding: 12px 14px; }
 .kachel .titel { color: var(--leise); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
 .kachel .wert { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
@@ -98,6 +98,20 @@ td.name { white-space: normal; min-width: 180px; }
 .vorschau td.raus { color: var(--text); }
 .vorschau-eingabe { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 12px; }
 .vorschau-eingabe input { width: 130px; }
+
+/* Ab Tablet-Breite: Kopf und Reiter bleiben stehen, nur der Inhalt scrollt.
+   Die Haupttabelle einer Seite (.fuellen) bekommt den restlichen Platz und einen eigenen Scrollbalken,
+   Kopfzeile und Summenzeile bleiben dabei sichtbar. */
+@media (min-width: 701px) and (min-height: 500px) {
+  html, body { height: 100%; overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+  .kopf, .hauptnav { position: static; flex: none; }
+  main { flex: 1 1 auto; min-height: 0; width: 100%; overflow: auto; display: flex; flex-direction: column; }
+  main > * { flex: none; }
+  main > .tabelle-rahmen.fuellen { flex: 0 1 auto; min-height: 190px; overflow: auto; }
+  main > p:last-child { margin-bottom: 0; }
+  .fuellen tfoot td { position: sticky; bottom: 0; }
+}
 
 @media (max-width: 700px) {
   main { padding: 10px; }
