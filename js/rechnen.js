@@ -75,7 +75,9 @@
         case 'dividende': case 'steuer': case 'steuererstattung': case 'gebuehr': case 'gebuehrenerstattung': {
           if (!b.wp) break;
           const vz = b.art === 'dividende' || b.art.endsWith('erstattung') ? 1 : -1;
-          const lose = alleVon(b.wp), gesamt = lose.reduce((s, p) => s + p.stueck, 0);
+          // Ertrag nur auf die Käufe im genannten Depot verteilen (PDF-Import), sonst auf alle
+          const alle = alleVon(b.wp), imDepot = b.depot ? alle.filter(p => p.depot === b.depot) : [];
+          const lose = imDepot.length ? imDepot : alle, gesamt = lose.reduce((s, p) => s + p.stueck, 0);
           if (gesamt <= EPS) { ertraege.push({ datum: b.datum, wp: b.wp, depot: null, betrag: vz * b.betrag, art: b.art }); break; }
           for (const p of lose) {
             const anteil = vz * b.betrag * p.stueck / gesamt;

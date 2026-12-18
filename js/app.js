@@ -34,13 +34,18 @@
   }
 
   // ---------- Zeitraum ----------
-  const ZEITEN = [['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
+  const ZEITEN = [['1t', '1 T'], ['lw', 'Lfd. Woche'], ['vw', 'Letzte Woche'], ['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
   function zeitraum() {
-    const bis = Z.zeit.art === 'eigen' && Z.zeit.bis ? Z.zeit.bis : Z.stichtag;
+    let bis = Z.zeit.art === 'eigen' && Z.zeit.bis ? Z.zeit.bis : Z.stichtag;
     const erst = Z.daten.buchungen.length ? Z.daten.buchungen[0].datum : bis;
     const minus = (m) => { const d = new Date(bis + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - m); return R.plusTage(d.toISOString().slice(0, 10), 1); };
+    const wochentag = d => (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7;   // 0 = Montag … 6 = Sonntag
     let von;
     switch (Z.zeit.art) {
+      // 1 Tag: Veränderung zum vorigen Handelstag (am Wochenende: der Freitag)
+      case '1t': von = wochentag(bis) >= 5 ? R.plusTage(bis, 4 - wochentag(bis)) : bis; break;
+      case 'lw': von = R.plusTage(bis, -wochentag(bis)); break;
+      case 'vw': von = R.plusTage(bis, -wochentag(bis) - 7); bis = R.plusTage(von, 6); break;
       case '1m': von = minus(1); break;
       case '6m': von = minus(6); break;
       case 'lj': von = bis.slice(0, 4) + '-01-01'; break;
@@ -371,10 +376,143 @@
     const liste = Z.daten.buchungen.filter(b => b.datum >= zr.von && b.datum <= zr.bis && (!art || b.art === art) && (!Z.depot || b.depot === Z.depot || b.gegendepot === Z.depot || (!b.depot && b.wp)));
     const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
-      <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span></div>
+      <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span>
+        <button id="pdfKnopf" class="haupt" style="margin-left:auto">PDF importieren …</button></div>
       ${buchungenTabelle('buch', liste, true, true)}`;
     $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
+    $('#pdfKnopf').onclick = () => pdfWahl.click();
     zeitwahlVerbinden(); tabellenVerbinden();
+  }
+
+  // ---------- PDF-Import ----------
+  const pdfWahl = document.createElement('input');
+  pdfWahl.type = 'file'; pdfWahl.accept = 'application/pdf,.pdf'; pdfWahl.multiple = true;
+  pdfWahl.onchange = () => { const f = [...pdfWahl.files]; pdfWahl.value = ''; if (f.length) pdfLesen(f); };
+  let imp = null;   // { erg: [Ergebnis je Datei], zeilen: [{ r, p, wp, depot, dublette, an }] }
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.testPdfLesen = (...a) => pdfLesen(...a);   // nur Testserver
+  const ARTGRUPPE = a => a === 'einlieferung' ? 'kauf' : a === 'auslieferung' ? 'verkauf' : a;
+  function wpFinden(p) {
+    const l = Z.daten.wertpapiere;
+    if (p.isin) { const w = l.find(w => w.isin === p.isin && !w.inaktiv) || l.find(w => w.isin === p.isin); if (w) return w; }
+    if (p.wkn) { const w = l.find(w => w.wkn && w.wkn === p.wkn); if (w) return w; }
+    if (p.krypto) { const k = p.krypto.toUpperCase(); return l.find(w => (w.ticker || '').toUpperCase().startsWith(k + '-') || (w.yahoo || '').toUpperCase().startsWith(k + '-') || w.name.toUpperCase() === k) || null; }
+    return null;
+  }
+  /**
+   * Schon vorhanden? Ergebnis { b, sicher } oder null.
+   *  sicher: gleiche Vorgangsnummer, oder gleiches Wertpapier/Art mit gleicher Stückzahl (Datum bis 4 Tage, bei krummer Stückzahl
+   *          bis 60 Tage – in Portfolio Performance sind manche Sparplankäufe mit anderem Datum gebucht), Dividende mit gleichem Betrag.
+   *  unsicher („evtl.“): gleiches Wertpapier/Art in der Nähe, aber andere Stückzahl bzw. anderer Betrag – wird nicht angehakt.
+   */
+  function dublette(p, wp, depot, schon) {
+    const alle = Z.daten.buchungen.concat(schon);
+    const tage = b => Math.abs(Date.parse(b.datum) - Date.parse(p.datum)) / 864e5;
+    const passt = b => wp && b.wp === wp.id && ARTGRUPPE(b.art) === ARTGRUPPE(p.art) && (!depot || !b.depot || b.depot === depot || p.art === 'dividende');
+    let b = p.referenz && p.referenz.length >= 6 && alle.find(b => ((b.notiz || '') + ' ' + (b.quelle || '')).includes(p.referenz));
+    if (b) return { b, sicher: true };
+    if (p.art === 'dividende') {
+      b = alle.find(b => passt(b) && tage(b) <= 10 && Math.abs(b.betrag - p.betrag) < 0.05);
+      if (b) return { b, sicher: true };
+      b = alle.find(b => passt(b) && tage(b) <= 10);
+      return b ? { b, sicher: false } : null;
+    }
+    const gleicheStueck = b => Math.abs((b.stueck || 0) - p.stueck) <= 1e-5 * Math.max(1, p.stueck);
+    const krumm = Math.abs(p.stueck - Math.round(p.stueck)) > 1e-6;
+    b = alle.find(b => passt(b) && gleicheStueck(b) && (tage(b) <= 4 || (tage(b) <= 60 && (krumm || Math.abs(b.betrag - p.betrag) <= 0.05 * p.betrag))));
+    if (b) return { b, sicher: true };
+    b = alle.find(b => passt(b) && tage(b) <= 4);
+    return b ? { b, sicher: false } : null;
+  }
+  async function pdfLesen(dateien) {
+    const status = n => { inhalt().innerHTML = `<p class="laden">PDFs werden gelesen … ${n} von ${dateien.length}</p>`; };
+    status(0);
+    const erg = [];
+    for (const f of dateien) { erg.push(await PdfImport.lesen(f)); status(erg.length); }
+    const zeilen = [], schon = [];
+    for (const r of erg) for (const p of r.posten) {
+      const wp = wpFinden(p);
+      const dep = Z.daten.depots.filter(d => r.depotMuster && r.depotMuster.test(d.name));
+      const depot = (dep.find(d => !d.inaktiv) || dep[0] || {}).id || '';
+      const d = dublette(p, wp, depot, schon);
+      const vollst = p.betrag > 0 && (p.art === 'dividende' || p.stueck > 0) && (p.isin || p.wkn || p.krypto);
+      zeilen.push({ r, p, wp, depot, dublette: d, an: !d && !!vollst, vollst: !!vollst });
+      schon.push({ wp: wp && wp.id, art: p.art, datum: p.datum, stueck: p.stueck, betrag: p.betrag, depot, notiz: p.referenz || '', quelle: r.datei });
+    }
+    zeilen.sort((a, b) => (b.p.datum + b.p.zeit).localeCompare(a.p.datum + a.p.zeit));
+    imp = { erg, zeilen };
+    if (location.hash === '#import') zeigen(); else location.hash = '#import';
+  }
+  function importAnsicht() {
+    if (!imp) { location.hash = '#buchungen'; return; }
+    const { erg, zeilen } = imp;
+    const ohne = erg.filter(r => !r.posten.length);
+    const banken = [...new Set(erg.filter(r => r.bank).map(r => r.bank))];
+    const depotWahl = (z, i) => `<select data-idep="${i}"><option value="">– Depot wählen –</option>${Z.daten.depots.filter(d => !d.inaktiv || d.id === z.depot).map(d => `<option value="${d.id}" ${d.id === z.depot ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
+      ${z.r.bank ? `<option value="neu:${esc(z.r.bank)}" ${z.depot === 'neu:' + z.r.bank ? 'selected' : ''}>Neues Depot „${esc(z.r.bank)}“</option>` : ''}</select>`;
+    const vorh = x => `${x.datum ? datumDE(x.datum) : ''}${x.stueck ? ', ' + stk(x.stueck) + ' Stk.' : ''}${x.betrag ? ', ' + eur(x.betrag) : ''}`;
+    const status = z => z.dublette ? (z.dublette.sicher ? `<span class="leise">schon vorhanden (${vorh(z.dublette.b)})</span>` : `<span style="color:var(--gold)" title="Ähnliche Buchung gefunden – bitte selbst prüfen">evtl. schon vorhanden (${vorh(z.dublette.b)})</span>`)
+      : !z.vollst ? '<span class="minus">unvollständig</span>' : '<span class="plus">neu</span>';
+    inhalt().innerHTML = `<h1>PDF-Import</h1>
+      <p class="leise">${erg.length} Datei${erg.length === 1 ? '' : 'en'} gelesen${banken.length ? ' (' + banken.map(esc).join(', ') + ')' : ''} · ${zeilen.length} Buchungen erkannt · ${zeilen.filter(z => z.dublette && z.dublette.sicher).length} davon schon vorhanden${zeilen.some(z => z.dublette && !z.dublette.sicher) ? ', ' + zeilen.filter(z => z.dublette && !z.dublette.sicher).length + ' evtl. vorhanden (bitte prüfen)' : ''}.
+        Angehakte Buchungen kommen in den Bestand „${esc(Z.profil.name)}“.</p>
+      ${ohne.length ? `<div class="warnung"><b>Nicht übernommen:</b><br>${ohne.map(r => esc(r.datei) + ' – ' + esc(r.fehler)).join('<br>')}</div>` : ''}
+      ${zeilen.length ? `<div class="zeile"><button id="impAlle">Alle neuen anhaken</button><button id="impKeine">Keine</button>
+        <button id="impLos" class="haupt" style="margin-left:auto"></button><button id="impWeg">Abbrechen</button></div>
+      <div class="tabelle-rahmen fuellen"><table><thead><tr><th></th><th>Datum</th><th>Art</th><th>Wertpapier</th><th class="z">Stück</th><th class="z">Betrag</th><th class="z nurpc">Gebühren</th><th class="z nurpc">Steuern</th><th>Depot</th><th>Status</th><th class="nurpc">Datei</th></tr></thead><tbody>
+      ${zeilen.map((z, i) => `<tr><td><input type="checkbox" data-ian="${i}" ${z.an ? 'checked' : ''} ${z.vollst ? '' : 'disabled'}></td>
+        <td>${datumDE(z.p.datum)}${z.p.zeit ? ' <span class="leise">' + z.p.zeit + '</span>' : ''}</td><td>${ARTNAME[z.p.art]}${z.p.notiz ? ' <span class="leise">' + esc(z.p.notiz) + '</span>' : ''}</td>
+        <td class="name">${esc(z.wp ? z.wp.name : z.p.name || z.p.isin || '')}${z.wp ? '' : '<span class="marke-leise" title="Wird als neues Wertpapier angelegt">neues Wertpapier</span>'}<br><span class="leise klein">${esc(z.p.isin || z.p.krypto || z.p.wkn || '')}</span></td>
+        <td class="z">${z.p.stueck ? stk(z.p.stueck) : ''}</td><td class="z">${eur(z.p.betrag)}</td><td class="z nurpc">${z.p.gebuehren ? eur(z.p.gebuehren) : ''}</td><td class="z nurpc">${z.p.steuern ? eur(z.p.steuern) : ''}</td>
+        <td>${depotWahl(z, i)}</td><td>${status(z)}</td><td class="nurpc leise klein">${esc(z.r.datei.replace(/^.*[\\/]/, ''))}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p><button id="impWeg">Zurück</button></p>'}`;
+    const knopf = () => { const n = zeilen.filter(z => z.an).length; if ($('#impLos')) { $('#impLos').textContent = `${n} Buchung${n === 1 ? '' : 'en'} übernehmen`; $('#impLos').disabled = !n; } };
+    knopf();
+    document.querySelectorAll('[data-ian]').forEach(c => c.onchange = () => { zeilen[c.dataset.ian].an = c.checked; knopf(); });
+    document.querySelectorAll('[data-idep]').forEach(s => s.onchange = () => { zeilen[s.dataset.idep].depot = s.value; });
+    if ($('#impAlle')) $('#impAlle').onclick = () => { zeilen.forEach(z => z.an = z.vollst && !z.dublette); importAnsicht(); };
+    if ($('#impKeine')) $('#impKeine').onclick = () => { zeilen.forEach(z => z.an = false); importAnsicht(); };
+    $('#impWeg').onclick = () => { imp = null; location.hash = '#buchungen'; };
+    if ($('#impLos')) $('#impLos').onclick = () => importUebernehmen();
+  }
+  async function importUebernehmen() {
+    const wahl = imp.zeilen.filter(z => z.an);
+    if (wahl.some(z => !z.depot)) { meldung('Bitte für jede angehakte Buchung ein Depot wählen.'); return; }
+    const d = Z.daten, neuWp = new Map(), neuDep = new Map();
+    for (const z of wahl) {
+      let wp = z.wp || wpFinden(z.p);
+      if (!wp) {
+        const schluessel = z.p.isin || z.p.wkn || z.p.krypto;
+        wp = neuWp.get(schluessel);
+        if (!wp) {
+          wp = { id: crypto.randomUUID(), name: z.p.krypto ? z.p.krypto : (z.p.name || schluessel), isin: z.p.isin || '', wkn: z.p.wkn || '', ticker: z.p.krypto ? z.p.krypto + '-EUR' : '',
+            waehrung: 'EUR', notiz: 'Aus PDF-Import angelegt', inaktiv: false, kursquelle: {}, ereignisse: [] };
+          if (z.p.krypto) wp.yahoo = z.p.krypto.toUpperCase() + '-EUR';
+          d.wertpapiere.push(wp); neuWp.set(schluessel, wp);
+        }
+      }
+      if (wp.inaktiv && z.p.art === 'kauf') wp.inaktiv = false;
+      let depot = z.depot;
+      if (depot.startsWith('neu:')) {
+        const name = depot.slice(4);
+        if (!neuDep.has(name)) { const dep = { id: crypto.randomUUID(), name, notiz: '', inaktiv: false, referenzkonto: '' }; d.depots.push(dep); neuDep.set(name, dep); }
+        depot = neuDep.get(name).id;
+      }
+      const b = { id: crypto.randomUUID(), art: z.p.art, datum: z.p.datum, zeit: z.p.zeit || '00:00', betrag: Math.round(z.p.betrag * 100) / 100, waehrung: 'EUR',
+        gebuehren: z.p.gebuehren || 0, steuern: z.p.steuern || 0, depot, wp: wp.id,
+        notiz: [z.p.notiz, z.p.referenz ? 'Ref. ' + z.p.referenz : ''].filter(Boolean).join(' · '), quelle: 'PDF ' + (z.r.bank || '') + ': ' + z.r.datei.replace(/^.*[\\/]/, '') };
+      if (z.p.stueck) b.stueck = z.p.stueck;
+      if (z.p.devise) b.devise = z.p.devise;
+      d.buchungen.push(b);
+    }
+    d.buchungen.sort((a, b) => (a.datum + a.zeit).localeCompare(b.datum + b.zeit));
+    $('#impLos').disabled = true; $('#impLos').textContent = 'Wird gespeichert …';
+    try {
+      await Ablage.speichern(Z.profil, d);
+      datenSetzen(d); imp = null;
+      meldung(`${wahl.length} Buchung${wahl.length === 1 ? '' : 'en'} übernommen` + (neuWp.size ? `, ${neuWp.size} neue Wertpapiere` : '') + '.');
+      location.hash = '#buchungen';
+      if (neuWp.size) kurseAktualisieren(true);
+    } catch (e) { fehlerZeigen(e); start(); }
   }
 
   function einstellungen() {
@@ -581,6 +719,7 @@
         case 'wp': wertpapier(arg); break;
         case 'buchungen': buchungen(); break;
         case 'einstellungen': einstellungen(); break;
+        case 'import': importAnsicht(); break;
         default: uebersicht();
       }
     } catch (e) { console.error(e); inhalt().innerHTML = `<p class="warnung">Fehler: ${esc(e.message)}</p>`; }
