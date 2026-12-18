@@ -39,8 +39,8 @@
       let rest = stueck;
       while (rest > EPS && l.length) {
         const p = l[0], n = Math.min(p.stueck, rest), anteil = n / p.stueck;
-        const teil = { ...p, stueck: n, kosten: p.kosten * anteil, dividenden: p.dividenden * anteil };
-        p.kosten -= teil.kosten; p.dividenden -= teil.dividenden; p.stueck -= n; rest -= n;
+        const teil = { ...p, stueck: n, kosten: p.kosten * anteil, dividenden: p.dividenden * anteil, abgaben: p.abgaben * anteil };
+        p.kosten -= teil.kosten; p.dividenden -= teil.dividenden; p.abgaben -= teil.abgaben; p.stueck -= n; rest -= n;
         if (p.stueck <= EPS) l.shift();
         teile.push(teil);
       }
@@ -53,7 +53,7 @@
         case 'kauf': case 'einlieferung':
           if (!b.wp || !b.depot || !b.stueck) break;
           liste(b.depot, b.wp).push({ id: b.id, wp: b.wp, depot: b.depot, datum: b.datum, stueckKauf: b.stueck, stueck: b.stueck,
-            kostenKauf: b.betrag, kosten: b.betrag, gebuehren: b.gebuehren, art: b.art, quelle: b.quelle || '', dividenden: 0 });
+            kostenKauf: b.betrag, kosten: b.betrag, gebuehren: b.gebuehren, art: b.art, quelle: b.quelle || '', dividenden: 0, abgaben: 0 });
           break;
         case 'verkauf': case 'auslieferung': {
           if (!b.wp || !b.depot || !b.stueck) break;
@@ -81,7 +81,8 @@
           if (gesamt <= EPS) { ertraege.push({ datum: b.datum, wp: b.wp, depot: null, betrag: vz * b.betrag, art: b.art }); break; }
           for (const p of lose) {
             const anteil = vz * b.betrag * p.stueck / gesamt;
-            p.dividenden += anteil;
+            // Dividenden getrennt von Steuern/Gebühren je Wertpapier (z. B. Steuer auf die Vorabpauschale)
+            if (b.art === 'dividende') p.dividenden += anteil; else p.abgaben += anteil;
             ertraege.push({ datum: b.datum, wp: b.wp, depot: p.depot, posten: p.id, betrag: anteil, art: b.art });
           }
           break;
@@ -101,10 +102,10 @@
       const kurs = k ? k.kurs : (p.kostenKauf / p.stueckKauf);
       const wert = p.stueck * kurs;
       const jahre = Math.max((epoch(datum) - epoch(p.datum)) / 365.25, 0);
-      const gewinn = wert - p.kosten, gesamt = gewinn + p.dividenden;
-      return { ...p, kurs, kursDatum: k ? k.datum : null, ohneKurs: !k, wert, gewinn, gesamt,
+      const abgaben = p.abgaben || 0, gewinn = wert - p.kosten, gesamt = gewinn + p.dividenden + abgaben;
+      return { ...p, abgaben, kurs, kursDatum: k ? k.datum : null, ohneKurs: !k, wert, gewinn, gesamt,
         prozent: p.kosten ? gewinn / p.kosten : 0, gesamtProzent: p.kosten ? gesamt / p.kosten : 0,
-        proJahr: p.kosten > 0 && jahre >= 1 && wert + p.dividenden > 0 ? Math.pow((wert + p.dividenden) / p.kosten, 1 / jahre) - 1 : null,
+        proJahr: p.kosten > 0 && jahre >= 1 && wert + p.dividenden + abgaben > 0 ? Math.pow((wert + p.dividenden + abgaben) / p.kosten, 1 / jahre) - 1 : null,
         jahre, altbestand: p.datum < '2009-01-01', einstand: p.kosten / p.stueck };
     });
   }
@@ -114,9 +115,9 @@
     const m = new Map();
     for (const p of bewertet) {
       const k = p.wp;
-      if (!m.has(k)) m.set(k, { wp: p.wp, depots: new Set(), stueck: 0, kosten: 0, wert: 0, dividenden: 0, posten: 0, kurs: p.kurs, kursDatum: p.kursDatum, ohneKurs: p.ohneKurs, altbestand: 0 });
+      if (!m.has(k)) m.set(k, { wp: p.wp, depots: new Set(), stueck: 0, kosten: 0, wert: 0, dividenden: 0, abgaben: 0, posten: 0, kurs: p.kurs, kursDatum: p.kursDatum, ohneKurs: p.ohneKurs, altbestand: 0 });
       const z = m.get(k);
-      z.depots.add(p.depot); z.stueck += p.stueck; z.kosten += p.kosten; z.wert += p.wert; z.dividenden += p.dividenden; z.posten++;
+      z.depots.add(p.depot); z.stueck += p.stueck; z.kosten += p.kosten; z.wert += p.wert; z.dividenden += p.dividenden; z.abgaben += p.abgaben || 0; z.posten++;
       if (p.altbestand) z.altbestand += p.stueck;
     }
     return [...m.values()].map(z => ({ ...z, gewinn: z.wert - z.kosten, prozent: z.kosten ? (z.wert - z.kosten) / z.kosten : 0, einstand: z.kosten / z.stueck }))
