@@ -146,9 +146,18 @@
       .map(w => ({ ...w, prozent: w.basis > 0 ? w.gewinn / w.basis : null })).filter(w => Math.abs(w.gewinn) > 0.005 || w.wertBis > 0);
 
     const punkte = R.verlauf(Z.daten, zr.von, zr.bis, df, 140);
+    const h = heute();
+    let heuteHtml = '';
+    if (h) {
+      let diff = 0, basis = 0;
+      lose.forEach(p => { const x = h[p.wp]; if (x) { diff += p.stueck * (x.kurs - x.vortag); basis += p.stueck * x.vortag; } });
+      const zeit = Object.values(h).reduce((m, x) => x.zeit > m ? x.zeit : m, '');
+      heuteHtml = `<div class="kachel"><div class="titel">Tagesveränderung</div><div class="wert ${farbe(diff)}">${eur(diff, true)}</div><div class="unter">${proz(basis ? diff / basis : null)} · Stand ${new Date(zeit).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</div></div>`;
+    }
     inhalt().innerHTML = `${zeitwahlHtml()}
       <div class="kacheln">
         <div class="kachel"><div class="titel">Depotwert</div><div class="wert">${eur(wert)}</div><div class="unter">am ${datumDE(zr.bis)} · ${best.length} Wertpapiere</div></div>
+        ${heuteHtml}
         <div class="kachel"><div class="titel">Absoluter Gewinn im Zeitraum</div><div class="wert ${farbe(e.gewinn)}">${eur(e.gewinn, true)}</div><div class="unter">${proz(e.prozent)} auf eingesetztes Kapital</div></div>
         <div class="kachel"><div class="titel">davon Kursgewinn</div><div class="wert ${farbe(e.kursGewinn)}">${eur(e.kursGewinn, true)}</div><div class="unter">Wertänderung ohne Käufe/Verkäufe</div></div>
         <div class="kachel"><div class="titel">Dividenden im Zeitraum</div><div class="wert ${farbe(e.dividenden)}">${eur(e.dividenden)}</div><div class="unter">${e.steuern ? 'Steuern/Gebühren je Wertpapier: ' + eur(e.steuern) : 'netto, nach Steuern'}</div></div>
@@ -177,6 +186,9 @@
     const df = depotFilter();
     const lose = R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag);
     const best = R.bestaende(lose), summe = best.reduce((s, b) => s + b.wert, 0), kosten = best.reduce((s, b) => s + b.kosten, 0), div = best.reduce((s, b) => s + b.dividenden, 0);
+    const h = heute() || {};
+    best.forEach(b => { const x = h[b.wp]; b.heute = x ? (x.kurs - x.vortag) / x.vortag : null; b.heuteEur = x ? b.stueck * (x.kurs - x.vortag) : null; });
+    const heuteSumme = best.reduce((s, b) => s + (b.heuteEur || 0), 0);
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
       ${tabelle('best', [
         { t: 'Wertpapier', w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs ? '<span class="marke-leise">ohne Kurs</span>' : ''), k: () => 'name' },
@@ -184,6 +196,7 @@
         { t: 'Stück', z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
         { t: 'Einstand', z: 1, pc: 1, w: r => r.einstand, a: r => eur(r.einstand) },
         { t: 'Kurs', z: 1, w: r => r.kurs, a: r => eur(r.kurs) },
+        { t: 'Tag', z: 1, w: r => r.heute, a: r => r.heute == null ? '' : proz(r.heute), k: r => farbe(r.heute || 0) },
         { t: 'Kosten', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
         { t: 'Wert', z: 1, w: r => r.wert, a: r => eur(r.wert) },
         { t: 'Gewinn €', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
@@ -191,8 +204,8 @@
         { t: 'Dividenden', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
         { t: 'Käufe', z: 1, pc: 1, w: r => r.posten },
         { t: 'Anteil', pc: 1, w: r => r.wert, a: r => `<div class="balken" title="${proz(r.wert / summe, false)}"><i style="width:${(100 * r.wert / summe).toFixed(1)}%"></i></div>` }
-      ], best, { sort: { i: 6, auf: false }, klick: r => '#wp/' + r.wp,
-        fuss: ['Summe', '', '', '', '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, ''] })}
+      ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp,
+        fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, ''] })}
       <p class="leise klein">Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau.</p>`;
     zeitwahlVerbinden(); tabellenVerbinden();
   }
@@ -382,6 +395,13 @@
         <button id="neuUebernehmen">Erneut aus Portfolio Performance übernehmen …</button>
         <p class="leise klein">Solange Portfolio Performance noch parallel läuft: Dort Kurse aktualisieren und speichern, dann hier die .portfolio-Datei erneut übernehmen (am PC: OneDrive\\Dokumente\\Meine Finanzen\\Portfolio Performance).</p>
       </div>
+      <h2>Kursquellen</h2>
+      ${Kurse.eingerichtet() ? `<p class="leise klein">Kürzel bei Yahoo Finance je Wertpapier. Leer = die App sucht selbst (Ticker, ISIN) und merkt sich das erste, das einen Kurs liefert. Gold/Silber/Platin: Feinunze in US-Dollar (GC=F, SI=F, PL=F), umgerechnet in Euro.</p>
+      <div class="tabelle-rahmen"><table><thead><tr><th>Wertpapier</th><th class="nurpc">ISIN</th><th>Kürzel</th><th class="z">Letzter Abruf</th><th></th></tr></thead><tbody>
+      ${imBestand().map(id => Z.wpCache.get(id)).sort((a, b) => a.name.localeCompare(b.name, 'de')).map(w => { const a = ((Z.daten.kurseNeu || {}).aktuell || {})[w.id];
+        return `<tr><td class="name">${esc(w.name)}</td><td class="nurpc leise">${esc(w.isin)}</td><td><input type="text" data-kuerzel="${w.id}" value="${esc(w.yahoo || '')}" placeholder="${esc(Kurse.kandidaten(w)[0] || 'automatisch')}" style="width:120px"></td>
+          <td class="z" id="kp-${w.id}">${a ? eur(a.kurs) + (a.waehrung && a.waehrung !== 'EUR' ? ' <span class="leise">(' + esc(a.waehrung) + ')</span>' : '') : ''}</td><td><button data-kpruefen="${w.id}">Prüfen</button></td></tr>`; }).join('')}
+      </tbody></table></div>` : '<p class="leise">Der Kursdienst ist noch nicht eingerichtet.</p>'}
       ${Z.profil.quelle === 'onedrive' ? `<h2>Sicherungen</h2><div class="karte" id="sicherungen"><p class="leise" style="margin:0">Vor jedem Speichern wird die bisherige Fassung gesichert (die 10 neuesten bleiben). <button id="sichZeigen">Anzeigen</button></p></div>` : ''}
       <h2>Depots in diesem Bestand</h2>
       ${tabelle('dep', [
@@ -406,6 +426,19 @@
       const p = profile.find(x => x.id === b.dataset.nachod);
       b.disabled = true; b.textContent = 'Wird hochgeladen …';
       try { await Ablage.nachOneDrive(p); meldung(`„${p.name}“ liegt jetzt im OneDrive.`); start(); } catch (e) { fehlerZeigen(e); b.disabled = false; b.textContent = 'Nach OneDrive verschieben'; }
+    });
+    document.querySelectorAll('[data-kpruefen]').forEach(b => b.onclick = async () => {
+      const w = Z.wpCache.get(b.dataset.kpruefen), feld = document.querySelector(`[data-kuerzel="${w.id}"]`), z = $('#kp-' + w.id);
+      const k = feld.value.trim() || Kurse.kandidaten(w)[0];
+      if (!k) { z.textContent = 'kein Kürzel'; return; }
+      z.textContent = '…';
+      try { const x = await Kurse.pruefen(k); z.innerHTML = x && x.kurs != null ? `${nf2.format(x.kurs)} ${esc(x.waehrung)} <span class="leise">${esc(x.name)}</span>` : '<span class="minus">kein Kurs</span>'; }
+      catch (e) { z.textContent = e.message; }
+    });
+    document.querySelectorAll('[data-kuerzel]').forEach(f => f.onchange = async () => {
+      const w = Z.wpCache.get(f.dataset.kuerzel), v = f.value.trim().toUpperCase();
+      if (v) w.yahoo = v; else delete w.yahoo;
+      try { await Ablage.speichern(Z.profil, Z.daten); meldung('Kürzel für „' + w.name + '“ gespeichert.'); } catch (e) { fehlerZeigen(e); }
     });
     $('#neuBestand').onclick = () => startseite(true);
     if ($('#odAnmelden')) $('#odAnmelden').onclick = () => OneDrive.anmelden(true);
@@ -495,6 +528,46 @@
     s.className = 'dateistatus' + (Z.offline ? ' offline' : '');
   }
 
+  // ---------- Kurse aktualisieren ----------
+  const imBestand = () => [...new Set(R.durchrechnen(Z.daten, new Date().toISOString().slice(0, 10)).lose.map(p => p.wp))];
+  function kursZeitZeigen() {
+    const k = $('#kursKnopf'); k.hidden = !(Z.daten && Kurse.eingerichtet());
+    const s = Z.daten && Z.daten.kurseNeu && Z.daten.kurseNeu.stand;
+    $('#kursZeit').textContent = s ? new Date(s).toLocaleString('de-DE', new Date(s).toDateString() === new Date().toDateString() ? { timeStyle: 'short' } : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'Kurse';
+  }
+  let kurseLaufen = false;
+  async function kurseAktualisieren(still) {
+    if (kurseLaufen || !Z.daten || !Kurse.eingerichtet()) return;
+    kurseLaufen = true; $('#kursKnopf').classList.add('laeuft');
+    const profil = Z.profil, daten = Z.daten;
+    try {
+      const e = await Kurse.aktualisieren(daten, imBestand());
+      if (profil !== Z.profil || daten !== Z.daten) return;   // inzwischen anderer Bestand/neuer Stand geladen
+      if (e.punkte > 4000) await Ablage.speichern(profil, Z.daten, { kurse: true });   // großer Kursverlauf neu, kurse-neu.json leeren
+      else {
+        if (e.gelernt) await Ablage.speichern(profil, Z.daten);                         // neu gefundene Kürzel merken
+        await Ablage.kurseNeuSpeichern(profil, Z.daten.kurseNeu);
+      }
+      Z.stichtag = R.stichtag(Z.daten);
+      zeigen();
+      if (!still || e.fehlen.length) meldung(`Kurse aktualisiert (${e.geholt} Wertpapiere)` + (e.fehlen.length ? ` – ohne Kurs: ${e.fehlen.join(', ')}` : ''));
+    } catch (x) {
+      console.error(x);
+      if (x.name === 'KonfliktFehler') { meldung('Ein anderes Gerät hat gespeichert – neuer Stand wird geladen.'); start(); }
+      else if (!still || x.name !== 'NetzFehler') meldung(x.message);
+    } finally { kurseLaufen = false; $('#kursKnopf').classList.remove('laeuft'); kursZeitZeigen(); }
+  }
+  $('#kursKnopf').onclick = () => kurseAktualisieren(false);
+  /** Tagesveränderung je Wertpapier aus dem letzten Abruf: { wp: { kurs, vortag } } */
+  function heute() {
+    const a = Z.daten.kurseNeu && Z.daten.kurseNeu.aktuell;
+    if (!a) return null;
+    // je Wertpapier die Veränderung seines letzten Handelstags (deutsche Börsen öffnen erst um 9 Uhr, Krypto immer)
+    const r = {};
+    for (const wp in a) if (a[wp].vortag && a[wp].zeit && Date.now() - Date.parse(a[wp].zeit) < 5 * 86400000) r[wp] = a[wp];
+    return Object.keys(r).length ? r : null;
+  }
+
   // ---------- Steuerung ----------
   function zeigen() {
     if (!Z.daten) return;
@@ -518,12 +591,18 @@
     Z.wpCache = new Map(d.wertpapiere.map(w => [w.id, w]));
     Z.stichtag = R.stichtag(d);
     if (Z.depot && !d.depots.some(x => x.id === Z.depot)) Z.depot = '';
+    kursZeitZeigen();
+  }
+  /** beim Öffnen automatisch, wenn der letzte Abruf älter als 15 Minuten ist */
+  function kurseWennAlt() {
+    const s = Z.daten && Z.daten.kurseNeu && Z.daten.kurseNeu.stand;
+    if (Z.daten && Kurse.eingerichtet() && !Z.offline && (!s || Date.now() - Date.parse(s) > 15 * 60000)) kurseAktualisieren(true);
   }
   let startNr = 0;
   async function start() {
     const nr = ++startNr;
     Z.profil = Ablage.aktiv(); Z.offline = false; Z.daten = null;
-    kopfZeigen();
+    kopfZeigen(); kursZeitZeigen();
     if (!Z.profil) {
       if (Ablage.onedriveMoeglich() && !OneDrive.angemeldet()) { anmeldeseite('Melde dich an, um deine Depotdaten aus dem OneDrive zu laden – oder um einen neuen Datenbestand dort anzulegen.'); return; }
       if (Ablage.onedriveMoeglich() && !start.gesucht) {
@@ -542,6 +621,7 @@
       if (nr !== startNr) return;
       Z.offline = !!r.offline; kopfZeigen();
       if (r.neu || !Z.daten) { datenSetzen(r.daten); $('#hauptnav').hidden = false; zeigen(); if (kopie && r.neu) meldung('Neuer Stand aus OneDrive geladen.'); }
+      kurseWennAlt();
     } catch (e) {
       if (nr !== startNr) return;
       if (e.name === 'AnmeldungFehler') { anmeldeseite('Die Anmeldung ist abgelaufen. Bitte erneut anmelden.'); return; }

@@ -23,6 +23,10 @@ select { color-scheme: dark; }
 .kopf .rechts { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .profilwahl { font-weight: 600; }
 .dateistatus { font-size: 12px; color: var(--leise); }
+.kursknopf { padding: 4px 10px; font-size: 13px; white-space: nowrap; }
+.kursknopf .dreh { display: inline-block; }
+.kursknopf.laeuft .dreh { animation: drehen 1s linear infinite; }
+@keyframes drehen { to { transform: rotate(360deg); } }
 .dateistatus.offline { color: var(--gold); }
 .marke img { display: block; }
 

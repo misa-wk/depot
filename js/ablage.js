@@ -34,12 +34,32 @@
   const cacheSchreiben = (id, c) => vorgang('readwrite', s => s.put(c, id));
 
   /** Gespeicherte Form: Kurse getrennt; alte Form (alles in einem) wird verstanden */
-  const zerlegen = d => { const { kurse, ...rest } = d; return { daten: rest, kurse: kurse || {} }; };
-  const zusammen = c => c && (c.daten ? { ...c.daten, kurse: c.kurse || {} } : c);
+  const zerlegen = d => { const { kurse, kurseNeu, ...rest } = d; return { daten: rest, kurse: kurse || {} }; };
+  /** Kursverlauf + neue Kurse seit dem letzten vollständigen Speichern (kurse-neu.json, klein) */
+  function zusammen(c) {
+    if (!c) return c;
+    if (!c.daten) return c;
+    const kurse = { ...(c.kurse || {}) };
+    const neu = c.kurseNeu || null;
+    if (neu && neu.punkte) for (const wp in neu.punkte) {
+      const k = kurse[wp] ? { d: kurse[wp].d.slice(), c: kurse[wp].c.slice() } : { d: [], c: [] };
+      const p = neu.punkte[wp];
+      for (let i = 0; i < p.d.length; i++) punktSetzen(k, p.d[i], p.c[i]);
+      kurse[wp] = k;
+    }
+    return { ...c.daten, kurse, kurseNeu: neu };
+  }
+  /** Kurs für einen Tag (epoch day) eintragen oder ersetzen, Reihenfolge bleibt erhalten */
+  function punktSetzen(k, d, c) {
+    let lo = 0, hi = k.d.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (k.d[m] < d) lo = m + 1; else hi = m; }
+    if (k.d[lo] === d) k.c[lo] = c; else { k.d.splice(lo, 0, d); k.c.splice(lo, 0, c); }
+  }
   const ordnerName = name => (name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
     .replace(/^depot\s+/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'depot');
 
   const Ablage = {
+    punktSetzen,
     onedriveMoeglich: () => !!(OD() && OD().eingerichtet()),
     profile: () => lesen(S_PROFILE, []),
     profileSetzen(l) { localStorage.setItem(S_PROFILE, JSON.stringify(l)); },
@@ -101,11 +121,12 @@
       if (!OD().angemeldet()) throw fehler('AnmeldungFehler', 'Bitte bei OneDrive anmelden.');
       try {
         const cache = c && c.daten ? c : { stand: {} };
-        const [sD, sK] = await Promise.all([OD().stand(p.ordner + '/depot.json'), OD().stand(p.ordner + '/kurse.json')]);
+        const [sD, sK, sN] = await Promise.all([OD().stand(p.ordner + '/depot.json'), OD().stand(p.ordner + '/kurse.json'), OD().stand(p.ordner + '/kurse-neu.json')]);
         if (!sD) throw fehler('KeineDatei', `Im OneDrive fehlt „${p.ordner}/depot.json“.`);
         let neu = false;
         if (sD !== (cache.stand || {}).depot) { const f = await OD().lesen(p.ordner + '/depot.json'); cache.daten = JSON.parse(f.text); cache.stand = { ...cache.stand, depot: f.cTag }; neu = true; }
         if (sK && sK !== (cache.stand || {}).kurse) { const f = await OD().lesen(p.ordner + '/kurse.json'); cache.kurse = JSON.parse(f.text).kurse || {}; cache.stand = { ...cache.stand, kurse: f.cTag }; neu = true; }
+        if (sN && sN !== (cache.stand || {}).kurseNeu) { const f = await OD().lesen(p.ordner + '/kurse-neu.json'); cache.kurseNeu = JSON.parse(f.text); cache.stand = { ...cache.stand, kurseNeu: f.cTag }; neu = true; }
         if (neu) await cacheSchreiben(p.id, cache);
         return { daten: zusammen(cache), neu };
       } catch (e) {
@@ -121,14 +142,27 @@
     async speichern(p, daten, opt = {}) {
       const { daten: d, kurse } = zerlegen(daten);
       const c = (await cacheLesen(p.id)) || {};
-      const cache = { daten: d, kurse: opt.kurse || !c.kurse ? kurse : c.kurse, stand: { ...(c.stand || {}) } };
+      // nach vollständigem Schreiben der Kurse bleiben in kurse-neu.json nur die Tageswerte (für „Heute“)
+      const leer = { stand: (daten.kurseNeu || {}).stand || new Date().toISOString(), punkte: {}, aktuell: (daten.kurseNeu || {}).aktuell || {} };
+      const cache = { daten: d, kurse: opt.kurse || !c.kurse ? kurse : c.kurse, kurseNeu: opt.kurse ? leer : c.kurseNeu || null, stand: { ...(c.stand || {}) } };
       if (p.quelle === 'onedrive') {
         const text = JSON.stringify(d);
         if (!opt.neu && c.daten) await OD().sichern(p.ordner, JSON.stringify(c.daten));
         cache.stand.depot = await OD().schreiben(p.ordner + '/depot.json', text, opt.neu ? null : (c.stand || {}).depot);
-        if (opt.kurse) cache.stand.kurse = await OD().schreiben(p.ordner + '/kurse.json', JSON.stringify({ stand: new Date().toISOString(), kurse }));
+        if (opt.kurse) {
+          cache.stand.kurse = await OD().schreiben(p.ordner + '/kurse.json', JSON.stringify({ stand: new Date().toISOString(), kurse }));
+          if (c.kurseNeu || (c.stand || {}).kurseNeu || daten.kurseNeu) cache.stand.kurseNeu = await OD().schreiben(p.ordner + '/kurse-neu.json', JSON.stringify(leer));
+        }
       }
       await cacheSchreiben(p.id, cache);
+    },
+
+    /** Nur die neuen Kurse speichern (kleine Datei kurse-neu.json) – nach „Kurse aktualisieren“ */
+    async kurseNeuSpeichern(p, kurseNeu) {
+      const c = (await cacheLesen(p.id)) || {};
+      c.kurseNeu = kurseNeu; c.stand = { ...(c.stand || {}) };
+      if (p.quelle === 'onedrive') c.stand.kurseNeu = await OD().schreiben(p.ordner + '/kurse-neu.json', JSON.stringify(kurseNeu));
+      await cacheSchreiben(p.id, c);
     },
 
     /** Datenbestand aus „nur dieser Browser“ nach OneDrive verschieben */
