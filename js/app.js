@@ -283,7 +283,11 @@
     wertpapier: 'Name des Wertpapiers. Ein Klick auf die Zeile öffnet die Einzelansicht mit Kursverlauf und allen Käufen.',
     depot: 'Depot, in dem die Stücke liegen.',
     stueck: 'Anzahl der Stücke, die du heute besitzt.',
-    kaufkursO: 'Kaufkurs Ø: was dich ein Stück im Durchschnitt gekostet hat, inklusive Kaufgebühren.\nLiegt der aktuelle Kurs darüber, bist du im Plus.',
+    kaufkursO: 'Kaufkurs Ø: der durchschnittliche Kurs, zu dem du deine heutigen Stücke gekauft hast – ohne Gebühren (die stehen in „Kaufgebühren“).',
+    kaufgeb: 'Gebühren, die du beim Kauf deiner heutigen Stücke bezahlt hast. Sie sind im Kaufwert enthalten.',
+    realisiert: 'Realisiert: was bei bereits verkauften Stücken dieses Wertpapiers herausgekommen ist – Verkaufserlös minus Kaufwert, plus die Dividenden, die sie gebracht haben, nach Steuern und Gebühren.\nPlus = mit Gewinn verkauft, Minus = mit Verlust.',
+    ergebnis: 'Absolute Performance: was dir das Wertpapier seit dem ersten Kauf unterm Strich gebracht hat – heutiger Kursgewinn, Gewinne/Verluste aus Verkäufen, alle Dividenden, abzüglich aller Steuern und Gebühren.\nDas ist das Geld, das wirklich bei dir angekommen bzw. noch im Depot ist.',
+    ergebnisProz: 'Absolute Performance in Prozent von allem, was du jemals für dieses Wertpapier ausgegeben hast (Summe aller Käufe).',
     kurs: 'Letzter bekannter Kurs in Euro.',
     tag: 'Kursveränderung seit dem letzten Handelstag.',
     kaufwert: 'Kaufwert: was du für die Stücke, die du heute noch hast, insgesamt bezahlt hast – inklusive Kaufgebühren.\nBereits verkaufte Stücke zählen nicht mit.',
@@ -296,8 +300,8 @@
     anteil: 'Anteil dieses Wertpapiers am gesamten Depotwert.',
     gesamtEur: 'Gewinn gesamt: was dir das Wertpapier insgesamt gebracht hat – Kursgewinn plus Dividenden, abzüglich Steuern und Gebühren.',
     gesamtProz: 'Gewinn gesamt in Prozent vom Kaufwert – Kursgewinn plus Dividenden, abzüglich Steuern und Gebühren.',
-    izf: 'Interner Zinsfuß (IZF): wie gut DEIN Geld gearbeitet hat – als jährliche Verzinsung, wie bei einem Sparkonto.\nEr berücksichtigt, wann du wie viel investiert hast: Wer günstig nachkauft, hat einen höheren IZF als das Wertpapier selbst gestiegen ist.',
-    ttwror: 'Zeitgewichtete Rendite (TTWROR): wie sich das Wertpapier selbst entwickelt hat – unabhängig davon, wann und wie viel du gekauft oder verkauft hast.\nGut zum Vergleich mit anderen Wertpapieren, Fonds oder einem Index.',
+    izf: 'Interner Zinsfuß (IZF): wie gut DEIN Geld gearbeitet hat – als jährliche Verzinsung, wie bei einem Sparkonto.\nEr berücksichtigt, wann du wie viel investiert hast: Wer günstig nachkauft, hat einen höheren IZF als das Wertpapier selbst gestiegen ist.\nGerechnet vor Steuern, wie in Portfolio Performance.',
+    ttwror: 'Zeitgewichtete Rendite (TTWROR): wie sich das Wertpapier selbst entwickelt hat – unabhängig davon, wann und wie viel du gekauft oder verkauft hast.\nGut zum Vergleich mit anderen Wertpapieren, Fonds oder einem Index.\nGerechnet vor Steuern, wie in Portfolio Performance.',
     ttwrorPa: 'Zeitgewichtete Rendite pro Jahr: um wie viel Prozent das Wertpapier im Durchschnitt jedes Jahr zugelegt hat.'
   };
   const KZ_SPALTEN = [
@@ -375,15 +379,24 @@
 
   function bestaende() {
     const df = depotFilter();
-    const lose = R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag);
+    const dr = R.durchrechnen(Z.daten, Z.stichtag);
+    const lose = R.bewerten(Z.daten, dr.lose.filter(p => !df || df.includes(p.depot)), Z.stichtag);
+    // Bereits verkaufte Stücke je Wertpapier: Ergebnis = Erlös − Kaufwert + Dividenden/Steuern/Gebühren, die auf sie entfielen
+    const realisiert = new Map(), plusR = (w, v) => realisiert.set(w, (realisiert.get(w) || 0) + v);
+    dr.verkauft.filter(t => !df || df.includes(t.depot)).forEach(t => plusR(t.wp, t.erloes - t.kosten + t.dividenden + t.abgaben));
+    if (!df) dr.ertraege.filter(x => !x.depot).forEach(x => plusR(x.wp, x.betrag));   // z. B. Steuer nach dem Verkauf aller Stücke
     const best = R.bestaende(lose), summe = best.reduce((s, b) => s + b.wert, 0), kosten = best.reduce((s, b) => s + b.kosten, 0), div = best.reduce((s, b) => s + b.dividenden, 0);
     const h = heute() || {};
     best.forEach(b => { const x = h[b.wp]; b.heute = x ? (x.kurs - x.vortag) / x.vortag : null; b.heuteEur = x ? b.stueck * (x.kurs - x.vortag) : null; });
     const heuteSumme = best.reduce((s, b) => s + (b.heuteEur || 0), 0);
     // Kennzahlen seit dem ersten Kauf des jeweiligen Wertpapiers (Summe: seit dem ersten Kauf überhaupt)
     const erster = new Map(); for (const b of Z.daten.buchungen) if (b.wp && !erster.has(b.wp) && (b.art === 'kauf' || b.art === 'einlieferung') && (!df || df.includes(b.depot))) erster.set(b.wp, b.datum);
-    best.forEach(b => { b.kz = R.kennzahlen(Z.daten, erster.get(b.wp) || Z.stichtag, Z.stichtag, df, b.wp); b.gesamtEur = b.gewinn + b.dividenden + b.abgaben; b.gesamtProz = b.kosten ? b.gesamtEur / b.kosten : null; });
-    const abg = best.reduce((s, b) => s + b.abgaben, 0);
+    best.forEach(b => { b.kz = R.kennzahlen(Z.daten, erster.get(b.wp) || Z.stichtag, Z.stichtag, df, b.wp); b.gesamtEur = b.gewinn + b.dividenden + b.abgaben; b.gesamtProz = b.kosten ? b.gesamtEur / b.kosten : null;
+      b.realisiert = realisiert.get(b.wp) || 0; b.ergebnis = b.gesamtEur + b.realisiert;
+      const eingesetzt = Z.daten.buchungen.reduce((s, x) => s + (x.wp === b.wp && (x.art === 'kauf' || x.art === 'einlieferung') && (!df || df.includes(x.depot)) ? x.betrag : 0), 0);
+      b.ergebnisProz = eingesetzt > 0 ? b.ergebnis / eingesetzt : null; });
+    const abg = best.reduce((s, b) => s + b.abgaben, 0), geb = best.reduce((s, b) => s + b.gebuehren, 0);
+    const real = best.reduce((s, b) => s + b.realisiert, 0), erg = best.reduce((s, b) => s + b.ergebnis, 0);
     const imBest = new Set(best.map(b => b.wp));
     const kzSumme = R.kennzahlen(Z.daten, [...imBest].map(w => erster.get(w)).filter(Boolean).sort()[0] || Z.stichtag, Z.stichtag, df, imBest);
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
@@ -391,7 +404,7 @@
         { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs ? '<span class="marke-leise">ohne Kurs</span>' : ''), k: () => 'name' },
         { t: 'Depot', tip: TIPP.depot, pc: 1, w: r => [...r.depots].map(depotName).join(', ') },
         { t: 'Stück', tip: TIPP.stueck, z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
-        { id: 'Einstand', t: 'Kaufkurs Ø', tip: TIPP.kaufkursO, z: 1, pc: 1, w: r => r.einstand, a: r => eur(r.einstand) },
+        { id: 'Einstand', t: 'Kaufkurs Ø', tip: TIPP.kaufkursO, z: 1, pc: 1, w: r => r.kaufkurs, a: r => eur(r.kaufkurs) },
         { t: 'Kurs', tip: TIPP.kurs, z: 1, w: r => r.kurs, a: r => eur(r.kurs) },
         { t: 'Tag', tip: TIPP.tag, z: 1, w: r => r.heute, a: r => r.heute == null ? '' : proz(r.heute), k: r => farbe(r.heute || 0) },
         { id: 'Kosten', t: 'Kaufwert', tip: TIPP.kaufwert, z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
@@ -404,10 +417,14 @@
         { id: 'gesamtEur', t: 'Gewinn gesamt €', z: 1, aus: 1, tip: TIPP.gesamtEur, w: r => r.gesamtEur, a: r => eur(r.gesamtEur, true), k: r => farbe(r.gesamtEur) },
         { id: 'gesamtProz', t: 'Gewinn gesamt %', z: 1, aus: 1, tip: TIPP.gesamtProz, w: r => r.gesamtProz, a: r => proz(r.gesamtProz), k: r => farbe(r.gesamtEur) },
         ...kzMit('Hier: seit dem ersten Kauf.'),
-        { id: 'abgaben', t: 'Steuern/Gebühren', tip: TIPP.abgaben, z: 1, pc: 1, w: r => r.abgaben, a: r => Math.abs(r.abgaben) > 0.005 ? eur(r.abgaben, true) : '', k: r => farbe(r.abgaben) }
+        { id: 'abgaben', t: 'Steuern/Gebühren', tip: TIPP.abgaben, z: 1, pc: 1, w: r => r.abgaben, a: r => Math.abs(r.abgaben) > 0.005 ? eur(r.abgaben, true) : '', k: r => farbe(r.abgaben) },
+        { id: 'kaufgeb', t: 'Kaufgebühren', tip: TIPP.kaufgeb, z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren > 0.005 ? eur(r.gebuehren) : '' },
+        { id: 'realisiert', t: 'Realisiert', tip: TIPP.realisiert, z: 1, pc: 1, aus: 1, w: r => r.realisiert, a: r => Math.abs(r.realisiert) > 0.005 ? eur(r.realisiert, true) : '', k: r => farbe(r.realisiert) },
+        { id: 'ergebnis', t: 'Abs. Perf. €', tip: TIPP.ergebnis, z: 1, w: r => r.ergebnis, a: r => eur(r.ergebnis, true), k: r => farbe(r.ergebnis) },
+        { id: 'ergebnisProz', t: 'Abs. Perf. %', tip: TIPP.ergebnisProz, z: 1, aus: 1, w: r => r.ergebnisProz, a: r => proz(r.ergebnisProz), k: r => farbe(r.ergebnis) }
       ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
         fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz((summe - kosten) / kosten), k: farbe(summe - kosten) }, fussZahl(div), lose.length, '',
-          fussZahl(summe - kosten + div + abg), { a: proz(kosten ? (summe - kosten + div + abg) / kosten : null), k: farbe(summe - kosten + div + abg) }, ...kzFuss(kzSumme), fussZahl(abg)] })}
+          fussZahl(summe - kosten + div + abg), { a: proz(kosten ? (summe - kosten + div + abg) / kosten : null), k: farbe(summe - kosten + div + abg) }, ...kzFuss(kzSumme), fussZahl(abg), fussZahl(geb), fussZahl(real), fussZahl(erg), ''] })}
       <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Ein Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
     zeitwahlVerbinden(); tabellenVerbinden();
   }
@@ -448,7 +465,8 @@
       ...(mitName ? [{ t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), k: () => 'name' }] : []),
       { t: 'Depot', tip: TIPP.depot, pc: 1, w: r => depotName(r.depot) },
       { t: 'Stück', tip: 'Stücke aus diesem Kauf, die du heute noch besitzt.', z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
-      { t: 'Kaufkurs', tip: 'Was ein Stück bei diesem Kauf gekostet hat, inklusive Kaufgebühren.', z: 1, w: r => r.einstand, a: r => eur(r.einstand) },
+      { t: 'Kaufkurs', tip: 'Kurs, zu dem du bei diesem Kauf gekauft hast – ohne Gebühren.', z: 1, w: r => r.kaufkurs, a: r => eur(r.kaufkurs) },
+      { id: 'kaufgeb', t: 'Kaufgebühren', tip: 'Gebühren dieses Kaufs (anteilig für die noch vorhandenen Stücke). Sie sind im Kaufwert enthalten.', z: 1, pc: 1, aus: 1, w: r => r.gebuehren || 0, a: r => r.gebuehren > 0.005 ? eur(r.gebuehren) : '' },
       { id: 'Kosten', t: 'Kaufwert', tip: 'Was du für die noch vorhandenen Stücke dieses Kaufs bezahlt hast, inklusive Kaufgebühren.', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
       { t: 'Wert', tip: 'Was die Stücke dieses Kaufs heute wert sind.', z: 1, w: r => r.wert, a: r => eur(r.wert) },
       { t: 'Gewinn €', tip: TIPP.gewinnEur, z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },

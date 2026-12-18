@@ -39,8 +39,8 @@
       let rest = stueck;
       while (rest > EPS && l.length) {
         const p = l[0], n = Math.min(p.stueck, rest), anteil = n / p.stueck;
-        const teil = { ...p, stueck: n, kosten: p.kosten * anteil, dividenden: p.dividenden * anteil, abgaben: p.abgaben * anteil };
-        p.kosten -= teil.kosten; p.dividenden -= teil.dividenden; p.abgaben -= teil.abgaben; p.stueck -= n; rest -= n;
+        const teil = { ...p, stueck: n, kosten: p.kosten * anteil, dividenden: p.dividenden * anteil, abgaben: p.abgaben * anteil, gebuehren: (p.gebuehren || 0) * anteil };
+        p.kosten -= teil.kosten; p.dividenden -= teil.dividenden; p.abgaben -= teil.abgaben; p.gebuehren = (p.gebuehren || 0) - teil.gebuehren; p.stueck -= n; rest -= n;
         if (p.stueck <= EPS) l.shift();
         teile.push(teil);
       }
@@ -106,7 +106,7 @@
       return { ...p, abgaben, kurs, kursDatum: k ? k.datum : null, ohneKurs: !k, wert, gewinn, gesamt,
         prozent: p.kosten ? gewinn / p.kosten : 0, gesamtProzent: p.kosten ? gesamt / p.kosten : 0,
         proJahr: p.kosten > 0 && jahre >= 1 && wert + p.dividenden + abgaben > 0 ? Math.pow((wert + p.dividenden + abgaben) / p.kosten, 1 / jahre) - 1 : null,
-        jahre, altbestand: p.datum < '2009-01-01', einstand: p.kosten / p.stueck };
+        jahre, altbestand: p.datum < '2009-01-01', einstand: p.kosten / p.stueck, gebuehren: p.gebuehren || 0, kaufkurs: (p.kosten - (p.gebuehren || 0)) / p.stueck };
     });
   }
 
@@ -115,12 +115,12 @@
     const m = new Map();
     for (const p of bewertet) {
       const k = p.wp;
-      if (!m.has(k)) m.set(k, { wp: p.wp, depots: new Set(), stueck: 0, kosten: 0, wert: 0, dividenden: 0, abgaben: 0, posten: 0, kurs: p.kurs, kursDatum: p.kursDatum, ohneKurs: p.ohneKurs, altbestand: 0 });
+      if (!m.has(k)) m.set(k, { wp: p.wp, depots: new Set(), stueck: 0, kosten: 0, wert: 0, dividenden: 0, abgaben: 0, gebuehren: 0, posten: 0, kurs: p.kurs, kursDatum: p.kursDatum, ohneKurs: p.ohneKurs, altbestand: 0 });
       const z = m.get(k);
-      z.depots.add(p.depot); z.stueck += p.stueck; z.kosten += p.kosten; z.wert += p.wert; z.dividenden += p.dividenden; z.abgaben += p.abgaben || 0; z.posten++;
+      z.depots.add(p.depot); z.stueck += p.stueck; z.kosten += p.kosten; z.wert += p.wert; z.dividenden += p.dividenden; z.abgaben += p.abgaben || 0; z.gebuehren += p.gebuehren || 0; z.posten++;
       if (p.altbestand) z.altbestand += p.stueck;
     }
-    return [...m.values()].map(z => ({ ...z, gewinn: z.wert - z.kosten, prozent: z.kosten ? (z.wert - z.kosten) / z.kosten : 0, einstand: z.kosten / z.stueck }))
+    return [...m.values()].map(z => ({ ...z, gewinn: z.wert - z.kosten, prozent: z.kosten ? (z.wert - z.kosten) / z.kosten : 0, einstand: z.kosten / z.stueck, kaufkurs: (z.kosten - z.gebuehren) / z.stueck }))
       .sort((a, b) => b.wert - a.wert);
   }
 
@@ -190,7 +190,10 @@
    *  TTWROR = zeitgewichtete Rendite (Käufe/Verkäufe verfälschen sie nicht), dazu p. a.
    *  Flüsse: Käufe/Einlieferungen = Geld hinein, Verkäufe/Auslieferungen/Dividenden = Geld heraus; Anfangs-/Endwert zu Tageskursen.
    */
-  function kennzahlen(daten, von, bis, depots, nurWp) {
+  function kennzahlen(daten, von, bis, depots, nurWp, opt = {}) {
+    // vorSteuern (Standard, wie Portfolio Performance): Steuern zählen nicht als Verlust – Käufe ohne, Verkäufe/Dividenden mit der einbehaltenen Steuer,
+    // reine Steuerbuchungen (z. B. Vorabpauschale) bleiben weg. Gebühren zählen immer mit.
+    const vor = opt.vorSteuern !== false, st = b => vor ? (b.steuern || 0) : 0;
     const passt = d => !depots || (d && depots.includes(d));
     const relevant = w => w && (!nurWp || (typeof nurWp === 'string' ? w === nurWp : nurWp.has(w)));
     const bestand = new Map(), preis = new Map();
@@ -203,10 +206,10 @@
       switch (b.art) {
         case 'kauf': case 'einlieferung':
           if (!passt(b.depot) || !b.stueck) break;
-          plus(b.wp, b.stueck); if (b.betrag > 0) preis.set(b.wp, b.betrag / b.stueck); r.zu = b.betrag; break;
+          plus(b.wp, b.stueck); if (b.betrag > 0) preis.set(b.wp, b.betrag / b.stueck); r.zu = b.betrag - st(b); break;
         case 'verkauf': case 'auslieferung':
           if (!passt(b.depot) || !b.stueck) break;
-          plus(b.wp, -b.stueck); r.ab = b.betrag; break;
+          plus(b.wp, -b.stueck); r.ab = b.betrag + st(b); break;
         case 'umbuchung': {
           if (!depots || !b.stueck) break;
           const rein = passt(b.gegendepot), raus = passt(b.depot);
@@ -217,7 +220,8 @@
         }
         case 'dividende': case 'steuer': case 'steuererstattung': case 'gebuehr': case 'gebuehrenerstattung': {
           if (b.depot ? !passt(b.depot) : (depots && !((bestand.get(b.wp) || 0) > EPS))) break;
-          r.ab = (b.art === 'dividende' || b.art.endsWith('erstattung') ? 1 : -1) * b.betrag; break;
+          if (vor && (b.art === 'steuer' || b.art === 'steuererstattung')) break;
+          r.ab = (b.art === 'dividende' || b.art.endsWith('erstattung') ? 1 : -1) * b.betrag + (b.art === 'dividende' ? st(b) : 0); break;
         }
       }
       return r;
