@@ -1,4 +1,4 @@
-/* Depot-App – dunkle Oberfläche (angelehnt an Portfolio Performance „dunkel“) */
+﻿/* Depot-App – dunkle Oberfläche (angelehnt an Portfolio Performance „dunkel“) */
 :root {
   --grund: #121212; --flaeche: #1e1e1e; --flaeche2: #262626; --linie: #333; --linie2: #3d3d3d;
   --text: #e3e3e3; --leise: #9b9b9b; --akzent: #4c9be8; --akzent2: #2f6fae;
@@ -124,3 +124,39 @@ td.name { white-space: normal; min-width: 180px; }
   th, td { padding: 6px 7px; font-size: 13px; }
   .nurpc { display: none; }
 }
+
+/* Bearbeiten/Löschen in der Buchungstabelle */
+td.aktionen { white-space: nowrap; padding-left: 4px; padding-right: 4px; }
+button.weg { background: transparent; border: 1px solid transparent; color: #777; padding: 2px 7px; font-size: 13px; line-height: 1; }
+button.weg:hover { color: var(--akzent); border-color: #4c9be855; background: #4c9be814; }
+button.weg.rot:hover { color: #ff6b6b; border-color: #ff6b6b55; background: #ff6b6b14; }
+button.rot { color: #ff8a84; }
+button.weg.rot { color: #777; }
+button.rot:hover { border-color: var(--minus); }
+
+.kontextmenue { position: fixed; z-index: 1000; background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 8px; padding: 4px; min-width: 150px; box-shadow: 0 8px 24px #000a; display: flex; flex-direction: column; }
+.kontextmenue button { background: transparent; border: 0; text-align: left; padding: 7px 12px; border-radius: 5px; }
+.kontextmenue button:hover { background: #ffffff12; }
+
+dialog.fenster { background: var(--flaeche); color: var(--text); border: 1px solid var(--linie2); border-radius: 10px; padding: 18px 20px; width: min(620px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; }
+dialog.fenster::backdrop { background: #000b; }
+dialog.fenster h2 { margin: 0 0 14px; font-size: 18px; }
+.formular { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 12px; }
+.formular label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--leise); }
+.formular label.breit { grid-column: 1 / -1; }
+.formular input, .formular select { width: 100%; box-sizing: border-box; color-scheme: dark; }
+dialog.fenster .knoepfe { margin: 14px 0 0; }
+dialog.fenster .fkopf { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--linie2); }
+dialog.fenster .fkopf h2 { margin: 0; }
+.maske { display: grid; grid-template-columns: max-content 1fr; gap: 8px 12px; align-items: center; }
+.maske > label { text-align: right; color: var(--leise); font-size: 14px; }
+.maske > label.summe { color: var(--text); font-weight: 600; }
+.maske select, .maske textarea { width: 100%; box-sizing: border-box; }
+.maske textarea { font: inherit; color: var(--text); background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 6px; padding: 6px 10px; resize: vertical; }
+.maske .reihe { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.maske .rechnung { justify-content: flex-end; }
+.maske .rechnung span { color: var(--leise); }
+.maske input.z { text-align: right; width: 120px; }
+.maske input.summe { font-weight: 600; border-color: var(--akzent2); }
+.maske #bKwText { text-align: right; margin-top: -6px; padding-right: 36px; }
+@media (max-width: 560px) { .maske { grid-template-columns: 1fr; } .maske > label { text-align: left; } .maske input.z { width: 96px; } .maske > span:empty { display: none; } }

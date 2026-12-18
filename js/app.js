@@ -357,7 +357,7 @@
 
   const ARTNAME = { kauf: 'Kauf', verkauf: 'Verkauf', einlieferung: 'Einlieferung', auslieferung: 'Auslieferung', umbuchung: 'Depotwechsel', kontoumbuchung: 'Umbuchung',
     einlage: 'Einlage', entnahme: 'Entnahme', dividende: 'Dividende', zinsen: 'Zinsen', zinsbelastung: 'Zinsbelastung', steuer: 'Steuer', steuererstattung: 'Steuererstattung', gebuehr: 'Gebühr', gebuehrenerstattung: 'Gebührenerstattung' };
-  function buchungenTabelle(name, liste, mitWp, fuellen) {
+  function buchungenTabelle(name, liste, mitWp, fuellen, loeschbar) {
     return tabelle(name, [
       { t: 'Datum', w: r => r.datum + r.zeit, a: r => datumDE(r.datum) },
       { t: 'Art', w: r => ARTNAME[r.art] || r.art },
@@ -367,8 +367,134 @@
       { t: 'Gebühren', z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren ? eur(r.gebuehren) : '' },
       { t: 'Steuern', z: 1, pc: 1, w: r => r.steuern, a: r => r.steuern ? eur(r.steuern) : '' },
       { t: 'Depot / Konto', pc: 1, w: r => r.depot ? depotName(r.depot) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
-      { t: 'Notiz', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' }
+      { t: 'Notiz', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' },
+      ...(loeschbar ? [{ t: '', w: () => '', k: () => 'aktionen', a: r => `<button class="weg" data-bbearb="${esc(r.id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten">✎</button><button class="weg rot" data-bweg="${esc(r.id)}" title="Buchung löschen" aria-label="Buchung löschen">✕</button>` }] : [])
     ], liste, { sort: { i: 0, auf: false }, fuellen });
+  }
+
+  // ---------- Buchung bearbeiten / löschen ----------
+  const buchungText = b => `${datumDE(b.datum)} · ${ARTNAME[b.art] || b.art}${b.wp ? ' · ' + wpName(b.wp) : ''}${b.stueck ? ' · ' + stk(b.stueck) + ' Stk.' : ''} · ${eur(b.betrag)}`;
+  async function buchungLoeschen(b) {
+    const text = buchungText(b);
+    if (!confirm('Diese Buchung löschen?\n\n' + text + '\n\nDas lässt sich nicht rückgängig machen (eine Buchung aus einer Bank-PDF kann aber per PDF-Import neu eingelesen werden).')) return;
+    const d = { ...Z.daten, buchungen: Z.daten.buchungen.filter(x => x !== b) };
+    try { await Ablage.speichern(Z.profil, d); datenSetzen(d); meldung('Buchung gelöscht: ' + text); zeigen(); }
+    catch (err) { fehlerZeigen(err); }
+  }
+  // Zahl aus Eingabe: „1.234,56“, „1234,56“ oder „1234.56“
+  const zahlLesen = s => { s = String(s || '').replace(/\s|€/g, ''); if (!s) return 0; if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); const n = Number(s); return Number.isFinite(n) ? n : NaN; };
+  const zahlZeigen = n => n ? String(+n.toFixed(6)).replace('.', ',') : '';
+  const geldZeigen = (n, null0) => n || null0 ? (n || 0).toFixed(2).replace('.', ',') : '';
+  function buchungBearbeiten(b) {
+    const alt = document.getElementById('bearbFenster'); if (alt) alt.remove();
+    const opt = (liste, wert, leer) => (leer ? `<option value="">${leer}</option>` : '') + liste.map(([v, t]) => `<option value="${esc(v)}" ${v === wert ? 'selected' : ''}>${esc(t)}</option>`).join('');
+    const wps = Z.daten.wertpapiere.filter(w => !w.inaktiv || w.id === b.wp).map(w => [w.id, w.name + (w.isin ? ' (' + w.isin + ')' : '')]).sort((a, c) => a[1].localeCompare(c[1], 'de'));
+    const deps = Z.daten.depots.filter(d => !d.inaktiv || d.id === b.depot).map(d => [d.id, d.name]);
+    const arten = Object.entries(ARTNAME).filter(([k]) => b.wp ? ['kauf', 'verkauf', 'einlieferung', 'auslieferung', 'dividende', 'umbuchung'].includes(k) : true);
+    // Aufbau wie in Portfolio Performance: Stück × Kurs = Kurswert, + Gebühren, + Steuern = Belastung (bzw. − … = Gutschrift)
+    const mitWp = !!(b.wp || !b.konto);
+    const plus = a => a === 'kauf' || a === 'einlieferung';   // Kosten kommen dazu; sonst gehen sie ab
+    const vz = plus(b.art) ? 1 : -1;
+    const kurswert0 = Math.round(((b.betrag || 0) - vz * ((b.gebuehren || 0) + (b.steuern || 0))) * 100) / 100;
+    const f = document.createElement('dialog'); f.id = 'bearbFenster'; f.className = 'fenster';
+    f.innerHTML = `<form method="dialog">
+      <div class="fkopf"><h2 id="bTitel">${esc(ARTNAME[b.art] || b.art)}</h2><select name="art" title="Art der Buchung">${opt(arten, b.art)}</select></div>
+      <div class="maske">
+        ${mitWp ? `<label for="bWp">Wertpapier</label><div><select id="bWp" name="wp">${opt(wps, b.wp, '– kein Wertpapier –')}</select></div>` : ''}
+        ${b.depot || !b.konto ? `<label for="bDep">Depot</label><div><select id="bDep" name="depot">${opt(deps, b.depot, '– kein Depot –')}</select></div>` : ''}
+        <label for="bDat">Datum</label><div class="reihe"><input id="bDat" type="date" name="datum" value="${esc(b.datum)}" required><input type="time" name="zeit" value="${esc((b.zeit || '00:00').slice(0, 5))}" aria-label="Uhrzeit"></div>
+        ${mitWp ? `<label for="bStk">Stück</label><div class="reihe rechnung">
+            <input id="bStk" name="stueck" inputmode="decimal" class="z" value="${zahlZeigen(b.stueck)}">
+            <span>× Kurs</span><input name="kurs" inputmode="decimal" class="z" aria-label="Kurs">
+            <span>=</span><input name="kurswert" inputmode="decimal" class="z" aria-label="Kurswert" value="${geldZeigen(kurswert0, true)}"><span>EUR</span></div>
+          <span></span><div class="leise klein" id="bKwText">${b.art === 'dividende' ? 'Bruttobetrag' : 'Kurswert'}</div>` : ''}
+        <label for="bGeb" id="bGebL">${vz > 0 ? '+' : '−'} Gebühren</label><div class="reihe rechnung"><input id="bGeb" name="gebuehren" inputmode="decimal" class="z" value="${geldZeigen(b.gebuehren, true)}"><span>EUR</span></div>
+        <label for="bSt" id="bStL">${vz > 0 ? '+' : '−'} Steuern</label><div class="reihe rechnung"><input id="bSt" name="steuern" inputmode="decimal" class="z" value="${geldZeigen(b.steuern, true)}"><span>EUR</span></div>
+        <label for="bBet" id="bBetL" class="summe">= ${vz > 0 ? 'Belastung' : 'Gutschrift'}</label><div class="reihe rechnung"><input id="bBet" name="betrag" inputmode="decimal" class="z summe" value="${geldZeigen(b.betrag, true)}"><span>EUR</span></div>
+        <label for="bNotiz">Notiz</label><div><textarea id="bNotiz" name="notiz" rows="3">${esc(b.notiz || '')}</textarea></div>
+      </div>
+      <p class="fehler minus" hidden></p>
+      <div class="zeile knoepfe"><button type="button" class="rot" data-x="weg">Löschen</button><span style="flex:1"></span>
+        <button value="abbruch" formnovalidate>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
+    </form>`;
+    document.body.appendChild(f);
+    const form = f.querySelector('form'), fehler = f.querySelector('.fehler'), el = n => form.elements[n];
+    // Mitrechnen: Kurs ↔ Kurswert über die Stückzahl, Summe aus Kurswert ± Gebühren/Steuern
+    const v = n => el(n) ? zahlLesen(el(n).value) || 0 : 0;
+    const setzen = (n, x, stellen = 2) => { if (el(n) && Number.isFinite(x)) el(n).value = stellen === 2 ? geldZeigen(x, true) : zahlZeigen(+x.toFixed(stellen)); };
+    const vorz = () => plus(el('art').value) ? 1 : -1;
+    const summe = () => setzen('betrag', Math.round((v('kurswert') + vorz() * (v('gebuehren') + v('steuern'))) * 100) / 100);
+    const kursAusWert = () => { if (el('kurs')) setzen('kurs', v('stueck') ? v('kurswert') / v('stueck') : 0, 6); };
+    kursAusWert();
+    if (el('stueck')) {
+      el('stueck').oninput = () => { if (v('kurs')) setzen('kurswert', v('stueck') * v('kurs')); summe(); };
+      el('kurs').oninput = () => { setzen('kurswert', v('stueck') * v('kurs')); summe(); };
+      el('kurswert').oninput = () => { kursAusWert(); summe(); };
+    }
+    el('gebuehren').oninput = el('steuern').oninput = () => summe();
+    // Gesamtbetrag direkt geändert: Kurswert passt sich an (wie Rückrechnung)
+    el('betrag').oninput = () => { if (el('kurswert')) { setzen('kurswert', v('betrag') - vorz() * (v('gebuehren') + v('steuern'))); kursAusWert(); } };
+    el('art').onchange = () => {
+      const p = vorz() > 0, a = el('art').value;
+      f.querySelector('#bTitel').textContent = ARTNAME[a] || a;
+      f.querySelector('#bGebL').textContent = (p ? '+' : '−') + ' Gebühren';
+      f.querySelector('#bStL').textContent = (p ? '+' : '−') + ' Steuern';
+      f.querySelector('#bBetL').textContent = '= ' + (p ? 'Belastung' : 'Gutschrift');
+      const kt = f.querySelector('#bKwText'); if (kt) kt.textContent = a === 'dividende' ? 'Bruttobetrag' : 'Kurswert';
+      summe();
+    };
+    f.querySelector('[data-x="weg"]').onclick = () => { f.close(); buchungLoeschen(b); };
+    f.addEventListener('close', () => setTimeout(() => f.remove(), 0));
+    form.onsubmit = async e => {
+      if (e.submitter && e.submitter.value !== 'ok') return;
+      e.preventDefault();
+      const w = Object.fromEntries(new FormData(form));
+      const neu = { ...b, datum: w.datum, zeit: w.zeit || '00:00', art: w.art, notiz: w.notiz.trim() };
+      const namen = { betrag: plus(w.art) ? 'Belastung' : 'Gutschrift', gebuehren: 'Gebühren', steuern: 'Steuern', stueck: 'Stück' };
+      for (const k of ['betrag', 'gebuehren', 'steuern', ...('stueck' in w ? ['stueck'] : [])]) {
+        const n = zahlLesen(w[k]);
+        if (Number.isNaN(n) || n < 0) { fehler.textContent = 'Ungültige Zahl bei „' + namen[k] + '“.'; fehler.hidden = false; return; }
+        neu[k] = k === 'stueck' ? n : Math.round(n * 100) / 100;
+      }
+      if ('wp' in w) neu.wp = w.wp || undefined;
+      if ('depot' in w) neu.depot = w.depot || undefined;
+      if (!neu.stueck) delete neu.stueck;
+      if (['kauf', 'verkauf', 'einlieferung', 'auslieferung'].includes(neu.art) && (!neu.wp || !neu.stueck || !neu.depot)) {
+        fehler.textContent = 'Für ' + ARTNAME[neu.art] + ' braucht es Wertpapier, Stück und Depot.'; fehler.hidden = false; return;
+      }
+      const d = { ...Z.daten, buchungen: Z.daten.buchungen.map(x => x === b ? neu : x) };
+      d.buchungen.sort((a, c) => (a.datum + a.zeit).localeCompare(c.datum + c.zeit));
+      form.querySelector('[value="ok"]').disabled = true;
+      try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung('Buchung gespeichert: ' + buchungText(neu)); zeigen(); }
+      catch (err) { form.querySelector('[value="ok"]').disabled = false; fehlerZeigen(err); }
+    };
+    f.showModal();
+  }
+  /** Knöpfe ✎/✕ je Zeile und Kontextmenü (Rechtsklick) in der Buchungstabelle */
+  function buchungAktionenVerbinden() {
+    const finde = id => Z.daten.buchungen.find(x => x.id === id);
+    document.querySelectorAll('[data-bweg]').forEach(k => k.onclick = e => { e.stopPropagation(); const b = finde(k.dataset.bweg); if (b) buchungLoeschen(b); });
+    document.querySelectorAll('[data-bbearb]').forEach(k => k.onclick = e => { e.stopPropagation(); const b = finde(k.dataset.bbearb); if (b) buchungBearbeiten(b); });
+    document.querySelectorAll('tbody tr').forEach(tr => {
+      const knopf = tr.querySelector('[data-bbearb]'); if (!knopf) return;
+      tr.ondblclick = () => { const b = finde(knopf.dataset.bbearb); if (b) buchungBearbeiten(b); };
+      tr.oncontextmenu = e => {
+        e.preventDefault();
+        const b = finde(knopf.dataset.bbearb); if (!b) return;
+        menueZeigen(e.clientX, e.clientY, [['✎ Bearbeiten', () => buchungBearbeiten(b)], ['✕ Löschen', () => buchungLoeschen(b), 'rot']]);
+      };
+    });
+  }
+  function menueZeigen(x, y, eintraege) {
+    const alt = document.getElementById('kontextMenue'); if (alt) alt.remove();
+    const m = document.createElement('div'); m.id = 'kontextMenue'; m.className = 'kontextmenue';
+    eintraege.forEach(([t, f, k]) => { const b = document.createElement('button'); b.textContent = t; if (k) b.className = k; b.onclick = () => { zu(); f(); }; m.appendChild(b); });
+    document.body.appendChild(m);
+    m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + 'px';
+    const zu = () => { m.remove(); removeEventListener('mousedown', aussen, true); removeEventListener('keydown', taste, true); removeEventListener('scroll', zu, true); };
+    const aussen = e => { if (!m.contains(e.target)) zu(); };
+    const taste = e => { if (e.key === 'Escape') zu(); };
+    addEventListener('mousedown', aussen, true); addEventListener('keydown', taste, true); addEventListener('scroll', zu, true);
   }
   function buchungen() {
     const zr = zeitraum();
@@ -378,10 +504,10 @@
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span>
         <button id="pdfKnopf" class="haupt" style="margin-left:auto">PDF importieren …</button></div>
-      ${buchungenTabelle('buch', liste, true, true)}`;
+      ${buchungenTabelle('buch', liste, true, true, true)}`;
     $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
     $('#pdfKnopf').onclick = () => pdfWahl.click();
-    zeitwahlVerbinden(); tabellenVerbinden();
+    zeitwahlVerbinden(); tabellenVerbinden(); buchungAktionenVerbinden();
   }
 
   // ---------- PDF-Import ----------
