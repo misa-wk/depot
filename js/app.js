@@ -504,6 +504,44 @@
     return { basis, pp };
   }
 
+  // ---------- Monatsrenditen (Heatmap) ----------
+  /** Zeitgewichtete Rendite je Monat über die ganze Laufzeit → [{ jahr, monate: [12× Zahl|null], jahr: Zahl }] (neueste zuerst) */
+  function monatsRenditen(df) {
+    const erste = Z.daten.buchungen.find(b => b.wp && (b.art === 'kauf' || b.art === 'einlieferung') && (!df || df.includes(b.depot)));
+    if (!erste || !Z.stichtag) return [];
+    const bis = Z.stichtag, punkte = [];
+    let y = +erste.datum.slice(0, 4), m = +erste.datum.slice(5, 7) - 1;
+    for (;;) {
+      const ende = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10);
+      punkte.push(ende < bis ? ende : bis);
+      if (ende >= bis) break;
+      if (++m === 12) { m = 0; y++; }
+    }
+    const kz = R.kennzahlen(Z.daten, erste.datum, bis, df, null, { punkte });
+    const kum = new Map(kz.reihe.map(p => [p.datum, p.wert]));
+    const jahre = new Map();
+    let vor = 0, jahrStart = 0;
+    for (const d of punkte) {
+      const j = +d.slice(0, 4), mo = +d.slice(5, 7) - 1, c = kum.has(d) ? kum.get(d) : vor;
+      if (!jahre.has(j)) { jahre.set(j, { jahr: j, monate: Array(12).fill(null), summe: null }); jahrStart = vor; }
+      const z = jahre.get(j);
+      // Monat ohne jede Änderung = kein Bestand → leer lassen
+      z.monate[mo] = c === vor && mo !== +erste.datum.slice(5, 7) - 1 ? null : (1 + c) / (1 + vor) - 1;
+      z.summe = (1 + c) / (1 + jahrStart) - 1;
+      vor = c;
+    }
+    return [...jahre.values()].reverse();
+  }
+  function heatmapHtml(zeilen) {
+    if (!zeilen.length) return '<p class="leise">Keine Daten.</p>';
+    const farbe = (v, s) => { if (v == null) return ''; const x = Math.max(-1, Math.min(1, v / s)); return `background:hsl(${60 + 60 * x},${45 + 30 * Math.abs(x)}%,${24 + 8 * Math.abs(x)}%)`; };
+    const zahl = v => v == null ? '' : (v * 100).toFixed(1).replace('.', ',').replace('-0,0', '0,0');
+    const MN = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+    return `<table class="hm"><thead><tr><th class="hm-j"></th>${'JFMAMJJASOND'.split('').map((b, i) => `<th title="${MN[i]}">${b}</th>`).join('')}<th class="hm-s" title="Ganzes Jahr">Jahr</th></tr></thead><tbody>
+      ${zeilen.map(z => `<tr><td class="hm-j">${z.jahr}</td>${z.monate.map((v, i) => `<td style="${farbe(v, 0.08)}" ${v == null ? '' : `title="${MN[i]} ${z.jahr}: ${proz(v)}"`}>${zahl(v)}</td>`).join('')}<td class="hm-s" style="${farbe(z.summe, 0.25)}" title="${z.jahr}: ${proz(z.summe)}">${zahl(z.summe)}</td></tr>`).join('')}
+    </tbody></table>`;
+  }
+
   // ---------- Übersicht (Dashboard) ----------
   function uebersicht() {
     const zr = zeitraum(), df = depotFilter();
@@ -599,7 +637,9 @@
         <div><h2 class="zeile-h">Allokation ${tx.length ? `<select id="dashKlasse">${tx.map((t, i) => `<option value="${i}" ${i === auf.nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}<a href="#klassen${auf.nr >= 0 ? '/' + auf.nr : ''}" class="mehr">Alle Analysen →</a></h2>
           <div class="karte"><table class="dash-tab"><thead><tr><th></th><th class="z">Wert</th><th class="z">Anteil</th></tr></thead><tbody>
           ${auf.teile.map(x => `<tr ${x.wp ? `class="klickbar" data-ziel="#wp/${x.wp}"` : ''}><td class="name"><i class="kl-punkt" style="background:${x.farbe}"></i>${esc(x.name)}</td><td class="z">${eur(x.wert)}</td><td class="z">${proz(x.wert / summe, false)}</td></tr>`).join('')}
-          </tbody></table>${tx.length ? '' : '<p class="leise klein">Tipp: Unter „Klassifizierung“ lassen sich Anlagekategorien und Regionen aus Portfolio Performance übernehmen.</p>'}</div></div>
+          </tbody></table>${tx.length ? '' : '<p class="leise klein">Tipp: Unter „Klassifizierung“ lassen sich Anlagekategorien und Regionen aus Portfolio Performance übernehmen.</p>'}</div>
+          <h2 title="${esc('Wie sich das Depot in jedem Monat und jedem Jahr entwickelt hat, in Prozent – zeitgewichtet (TTWROR), also unabhängig davon, wann wie viel gekauft oder verkauft wurde. Vor Steuern.\nImmer über die ganze Laufzeit, unabhängig vom gewählten Zeitraum. Grün = Plus, Rot = Minus.')}">Monatsrenditen <span class="leise klein">in %</span></h2>
+          <div class="karte dash-liste">${heatmapHtml(monatsRenditen(df))}</div></div>
         <div><h2 class="zeile-h">Top Mover <span class="zeitwahl mini"><button data-mover="gewinner" class="${mover === 'gewinner' ? 'aktiv' : ''}">Gewinner</button><button data-mover="verlierer" class="${mover === 'verlierer' ? 'aktiv' : ''}">Verlierer</button></span><a href="#bestaende" class="mehr">Alle →</a></h2>
           <div class="karte dash-liste"><table class="dash-tab"><tbody>
           ${top.map(w => `<tr class="klickbar" data-ziel="#wp/${w.wp}"><td class="name"><div>${esc(wpName(w.wp))}</div><div class="leise klein">${eur(w.wertBis)}</div></td>
