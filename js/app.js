@@ -800,7 +800,8 @@
     if (sma50) diaLinien.push({ name: '50-Tage-Linie', farbe: FARBE.sma50, punkte: kursPunkte.map(p => ({ datum: p.datum, wert: p.s50 })) });
     const diaMarken = buchungsMarken(Z.daten.buchungen.filter(b => b.wp === id && (!df || !b.depot || df.includes(b.depot))), dOpt, false);
     inhalt().innerHTML = `<p><a href="#bestaende">‹ Wertpapiere</a></p>
-      <h1>${esc(w.name)}</h1>
+      <h1>${esc(w.name)} <button id="wpName" class="klein" title="Namen ändern, z. B. kürzer. Gilt überall in der App und für die Dateinamen abgelegter PDFs." style="vertical-align:middle;font-size:13px">✎ Bearbeiten</button></h1>
+      ${w.nameOriginal ? `<p class="leise klein" style="margin-top:-6px">Ursprünglicher Name: ${esc(w.nameOriginal)}</p>` : ''}
       <p class="leise">${[w.isin && 'ISIN ' + w.isin, w.wkn && 'WKN ' + w.wkn, w.ticker && 'Ticker ' + w.ticker, w.waehrung].filter(Boolean).map(esc).join(' · ')}</p>
       ${zeitwahlHtml()}
       <div class="kacheln">
@@ -816,6 +817,18 @@
       <h2>Buchungen</h2>
       ${buchungenTabelle('wpBuch', buchungen, false)}`;
     if (lose.length) verkaufVorschauVerbinden(id, alle);
+    $('#wpName').onclick = async () => {
+      const n = prompt('Name des Wertpapiers (leer lassen = ursprünglicher Name):', w.name);
+      if (n === null) return;
+      const neu = n.trim() || w.nameOriginal || w.name;
+      if (neu === w.name) return;
+      const alt = w.name;
+      if (!w.nameOriginal) w.nameOriginal = alt;
+      w.name = neu;
+      if (w.name === w.nameOriginal) delete w.nameOriginal;
+      try { await Ablage.speichern(Z.profil, Z.daten); meldung(`„${alt}“ heißt jetzt „${neu}“.`); zeigen(); }
+      catch (e) { w.name = alt; fehlerZeigen(e); }
+    };
     zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 
