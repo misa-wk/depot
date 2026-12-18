@@ -313,67 +313,148 @@
   const kzFuss = kz => [{ a: proz(kz.izf), k: farbe(kz.izf || 0) }, { a: proz(kz.ttwror), k: farbe(kz.ttwror || 0) }, { a: proz(kz.ttwrorPa), k: farbe(kz.ttwrorPa || 0) }];
 
   // ---------- Ansichten ----------
-  function uebersicht() {
-    const zr = zeitraum(), df = depotFilter();
-    const e = R.zeitraum(Z.daten, zr.von, zr.bis, df);
-    const lose = e.posten;
-    const kosten = lose.reduce((s, p) => s + p.kosten, 0), wert = e.wertBis;
-    const best = R.bestaende(lose);
-    const vorher = R.plusTage(zr.von, -1);
-    // Wertpapiere im Zeitraum: Gewinn je Wertpapier
-    const jeWp = new Map();
+  /** Je Wertpapier im Zeitraum: Wert Anfang/Ende, Käufe, Verkäufe, Dividenden, Steuern/Gebühren, Gewinn */
+  function zeitraumJeWp(zr, df) {
+    const vorher = R.plusTage(zr.von, -1), jeWp = new Map();
     const add = (wp, k, v) => { if (!jeWp.has(wp)) jeWp.set(wp, { wp, wertVon: 0, wertBis: 0, zu: 0, ab: 0, div: 0, abg: 0 }); jeWp.get(wp)[k] += v; };
     R.bewerten(Z.daten, R.durchrechnen(Z.daten, vorher).lose.filter(p => !df || df.includes(p.depot)), vorher).forEach(p => add(p.wp, 'wertVon', p.wert));
-    lose.forEach(p => add(p.wp, 'wertBis', p.wert));
+    const drBis = R.durchrechnen(Z.daten, zr.bis);
+    R.bewerten(Z.daten, drBis.lose.filter(p => !df || df.includes(p.depot)), zr.bis).forEach(p => add(p.wp, 'wertBis', p.wert));
     for (const b of Z.daten.buchungen) {
       if (b.datum < zr.von || b.datum > zr.bis || !b.wp || (df && b.depot && !df.includes(b.depot))) continue;
       if (b.art === 'kauf' || b.art === 'einlieferung') add(b.wp, 'zu', b.betrag);
       if (b.art === 'verkauf' || b.art === 'auslieferung') add(b.wp, 'ab', b.betrag);
     }
-    R.durchrechnen(Z.daten, zr.bis).ertraege.forEach(x => { if (x.datum >= zr.von && x.datum <= zr.bis && (!df || (x.depot && df.includes(x.depot)))) add(x.wp, x.art === 'dividende' ? 'div' : 'abg', x.betrag); });
-    const zrListe = [...jeWp.values()].map(w => ({ ...w, gewinn: w.wertBis - w.wertVon - w.zu + w.ab + w.div + w.abg, basis: w.wertVon + w.zu }))
-      .map(w => ({ ...w, prozent: w.basis > 0 ? w.gewinn / w.basis : null, kz: R.kennzahlen(Z.daten, zr.von, zr.bis, df, w.wp) }))
-      .filter(w => Math.abs(w.gewinn) > 0.005 || w.wertBis > 0);
-    const kzAlle = R.kennzahlen(Z.daten, zr.von, zr.bis, df, null);
+    drBis.ertraege.forEach(x => { if (x.datum >= zr.von && x.datum <= zr.bis && (!df || (x.depot && df.includes(x.depot)))) add(x.wp, x.art === 'dividende' ? 'div' : 'abg', x.betrag); });
+    for (const w of jeWp.values()) { w.gewinn = w.wertBis - w.wertVon - w.zu + w.ab + w.div + w.abg; w.basis = w.wertVon + w.zu; w.prozent = w.basis > 0 ? w.gewinn / w.basis : null; }
+    return jeWp;
+  }
+  /** Bogenstück eines Rings (Winkel im Bogenmaß, 0 = oben, im Uhrzeigersinn) */
+  function bogen(M, ri, ra, w1, w2) {
+    const pt = (r, w) => [(M + r * Math.sin(w)).toFixed(2), (M - r * Math.cos(w)).toFixed(2)];
+    if (w2 - w1 >= 2 * Math.PI - 1e-6) return `M${M - ra},${M}a${ra},${ra} 0 1,0 ${2 * ra},0a${ra},${ra} 0 1,0 ${-2 * ra},0M${M - ri},${M}a${ri},${ri} 0 1,1 ${2 * ri},0a${ri},${ri} 0 1,1 ${-2 * ri},0Z`;
+    const g = w2 - w1 > Math.PI ? 1 : 0, [a, b] = pt(ra, w1), [c, d] = pt(ra, w2), [e, f] = pt(ri, w2), [g2, h] = pt(ri, w1);
+    return `M${a},${b}A${ra},${ra} 0 ${g},1 ${c},${d}L${e},${f}A${ri},${ri} 0 ${g},0 ${g2},${h}Z`;
+  }
+  /** Aufteilung für Ring und Allokation: erste Ebene einer Klassifizierung, sonst die größten Wertpapiere */
+  const STD_FARBEN = ['#4c9be8', '#e9897e', '#5ec8c0', '#d8b35a', '#b07cd8', '#4caf6e', '#e5534b', '#8b87e8', '#c98a5a', '#6f8fa8'];
+  function aufteilung(best, nrWahl) {
+    const tx = Z.daten.klassifizierungen || [];
+    const nr = nrWahl != null && tx[nrWahl] ? nrWahl : Math.max(0, tx.findIndex(t => /anlage/i.test(t.name)));
+    if (tx.length) {
+      const w = klassenBaum(tx[nr], best);
+      return { titel: tx[nr].name, nr, teile: w.kinder.map((k, i) => ({ name: k.name, farbe: k.f || STD_FARBEN[i % 10], wert: k.wert })) };
+    }
+    const s = best.slice().sort((a, b) => b.wert - a.wert), teile = s.slice(0, 8).map((b, i) => ({ name: wpName(b.wp), farbe: STD_FARBEN[i], wert: b.wert, wp: b.wp }));
+    const rest = s.slice(8).reduce((x, b) => x + b.wert, 0); if (rest > 0) teile.push({ name: 'Weitere', farbe: '#555', wert: rest });
+    return { titel: 'Wertpapiere', nr: -1, teile };
+  }
+  function ringHtml(teile, mitte, unter) {
+    const G = 240, M = G / 2, sum = teile.reduce((s, x) => s + x.wert, 0) || 1; let w = 0;
+    const st = teile.map(x => { const w2 = w + 2 * Math.PI * x.wert / sum, p = `<path d="${bogen(M, 82, 116, w, w2)}" fill="${x.farbe}" stroke="#151515" stroke-width="1.5"><title>${esc(x.name)}: ${eur(x.wert)} (${proz(x.wert / sum, false)})</title></path>`; w = w2; return p; }).join('');
+    return `<svg viewBox="0 0 ${G} ${G}" class="dash-ring">${st}<text x="${M}" y="${M + 2}" text-anchor="middle" class="ring-wert">${mitte}</text><text x="${M}" y="${M + 22}" text-anchor="middle" class="ring-unter">${esc(unter || '')}</text></svg>`;
+  }
+  /** Performance in % über die Zeit: Fläche grün über, rot unter null */
+  function renditeDiagramm(reihe) {
+    if (reihe.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
+    const B = 1000, H = 260, L = 8, Rr = 56, U = 24, O = 10;
+    const e0 = R.epoch(reihe[0].datum), e1 = Math.max(R.epoch(reihe[reihe.length - 1].datum), e0 + 1);
+    const v = reihe.map(p => p.wert), hoch = Math.max(0, ...v), tief = Math.min(0, ...v), pad = (hoch - tief) * 0.08 || 0.01;
+    const min = tief - pad, max = hoch + pad;
+    const x = d => L + (B - L - Rr) * (R.epoch(d) - e0) / (e1 - e0), y = w => O + (H - O - U) * (1 - (w - min) / (max - min));
+    const linie = reihe.map((p, i) => (i ? 'L' : 'M') + x(p.datum).toFixed(1) + ' ' + y(p.wert).toFixed(1)).join(' ');
+    const flaeche = linie + ` L${x(reihe[reihe.length - 1].datum).toFixed(1)} ${y(0).toFixed(1)} L${x(reihe[0].datum).toFixed(1)} ${y(0).toFixed(1)} Z`;
+    const gitter = [];
+    for (let k = 0; k <= 4; k++) { const w = min + (max - min) * k / 4; gitter.push(`<line x1="${L}" x2="${B - Rr}" y1="${y(w)}" y2="${y(w)}" stroke="#2e2e2e"/><text x="${B - Rr + 6}" y="${y(w) + 4}" fill="#8a8a8a" font-size="11">${nf0.format(w * 100)} %</text>`); }
+    const spanne = e1 - e0, ticks = [], start = new Date(e0 * 86400000);
+    for (let d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)); R.epoch(d.toISOString().slice(0, 10)) <= e1; d.setUTCMonth(d.getUTCMonth() + 1)) { const iso = d.toISOString().slice(0, 10); if (spanne > 900 ? iso.slice(5, 7) === '01' : true) ticks.push(iso); }
+    if (spanne <= 45) { ticks.length = 0; for (let e = e0 + 1; e <= e1; e++) if (new Date(e * 86400000).getUTCDay() === 1 || spanne <= 10) ticks.push(R.datumAus(e)); }
+    const achse = ticks.filter((_, i, a) => a.length <= 12 || i % Math.ceil(a.length / 12) === 0).map(t => `<text x="${x(t)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${spanne > 900 ? t.slice(0, 4) : spanne > 45 ? t.slice(5, 7) + '/' + t.slice(2, 4) : t.slice(8, 10) + '.' + t.slice(5, 7) + '.'}</text>`).join('');
+    const nl = y(0), letzt = reihe[reihe.length - 1].wert, id = 'rd' + Math.random().toString(36).slice(2, 7);
+    return `<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">
+      <defs><clipPath id="${id}o"><rect x="0" y="0" width="${B}" height="${nl}"/></clipPath><clipPath id="${id}u"><rect x="0" y="${nl}" width="${B}" height="${H - nl}"/></clipPath></defs>
+      ${gitter.join('')}${achse}
+      <path d="${flaeche}" fill="rgba(76,175,110,.55)" clip-path="url(#${id}o)"/><path d="${flaeche}" fill="rgba(229,83,75,.6)" clip-path="url(#${id}u)"/>
+      <path d="${linie}" fill="none" stroke="#bbb" stroke-width="1" vector-effect="non-scaling-stroke"/>
+      <line x1="${L}" x2="${B - Rr}" y1="${nl}" y2="${nl}" stroke="#777" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>
+      <div class="legende"><span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>Zeitgewichtete Rendite (TTWROR): ${proz(letzt)}</span></div>`;
+  }
 
+  // ---------- Übersicht (Dashboard) ----------
+  function uebersicht() {
+    const zr = zeitraum(), df = depotFilter();
+    const e = R.zeitraum(Z.daten, zr.von, zr.bis, df);
+    const lose = e.posten, best = R.bestaende(lose), wert = e.wertBis;
     const punkte = R.verlauf(Z.daten, zr.von, zr.bis, df, 140);
+    const kz = R.kennzahlen(Z.daten, zr.von, zr.bis, df, null, { punkte: punkte.map(p => p.datum) });
+    const dr = R.durchrechnen(Z.daten, zr.bis);
+    const realisiert = dr.verkauft.filter(t => t.verkaufDatum >= zr.von && t.verkaufDatum <= zr.bis && (!df || df.includes(t.depot))).reduce((s, t) => s + t.erloes - t.kosten, 0);
     const dOpt = diaOpt('ueb');
     const marken = buchungsMarken(Z.daten.buchungen.filter(b => b.wp && b.datum >= zr.von && b.datum <= zr.bis && (!df || !b.depot || df.includes(b.depot))), dOpt, true);
-    const h = heute();
-    let heuteHtml = '';
-    if (h) {
-      let diff = 0, basis = 0;
-      lose.forEach(p => { const x = h[p.wp]; if (x) { diff += p.stueck * (x.kurs - x.vortag); basis += p.stueck * x.vortag; } });
-      const zeit = Object.values(h).reduce((m, x) => x.zeit > m ? x.zeit : m, '');
-      heuteHtml = `<div class="kachel"><div class="titel">Tagesveränderung</div><div class="wert ${farbe(diff)}">${eur(diff, true)}</div><div class="unter">${proz(basis ? diff / basis : null)} · Stand ${new Date(zeit).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</div></div>`;
-    }
+    // Tagesveränderung
+    const h = heute(); let tag = null;
+    if (h) { let diff = 0, basis = 0; lose.forEach(p => { const x = h[p.wp]; if (x) { diff += p.stueck * (x.kurs - x.vortag); basis += p.stueck * x.vortag; } }); tag = { diff, proz: basis ? diff / basis : null }; }
+    // Aufteilung (Ring + Allokation)
+    const klNr = localStorage.getItem('depot.dashKlasse'), auf = aufteilung(best, klNr == null ? null : +klNr), tx = Z.daten.klassifizierungen || [];
+    const summe = auf.teile.reduce((s, x) => s + x.wert, 0) || 1;
+    // Top Mover im Zeitraum
+    const zrListe = [...zeitraumJeWp(zr, df).values()].filter(w => w.wertBis > 0 && w.prozent != null);
+    const mover = localStorage.getItem('depot.dashMover') === 'verlierer' ? 'verlierer' : 'gewinner';
+    const top = zrListe.slice().sort((a, b) => mover === 'gewinner' ? b.prozent - a.prozent : a.prozent - b.prozent).slice(0, 6);
+    // Letzte Aktivitäten
+    const akt = Z.daten.buchungen.filter(b => !df || !b.depot || df.includes(b.depot)).slice(-7).reverse();
+    const kenn = (t, w, k, tip) => `<div class="dk" ${tip ? `title="${esc(tip)}"` : ''}><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
+    const zeile = (t, w, k, tip) => `<tr ${tip ? `title="${esc(tip)}"` : ''}><td>${t}</td><td class="z ${k || ''}">${w}</td></tr>`;
+    const name = Z.depot ? depotName(Z.depot) : Z.profil.name;
     inhalt().innerHTML = `${zeitwahlHtml()}
-      <div class="kacheln">
-        <div class="kachel"><div class="titel">Depotwert</div><div class="wert">${eur(wert)}</div><div class="unter">am ${datumDE(zr.bis)} · ${best.length} Wertpapiere</div></div>
-        ${heuteHtml}
-        <div class="kachel"><div class="titel">Absoluter Gewinn im Zeitraum</div><div class="wert ${farbe(e.gewinn)}">${eur(e.gewinn, true)}</div><div class="unter">${proz(e.prozent)} auf eingesetztes Kapital</div></div>
-        <div class="kachel"><div class="titel">davon Kursgewinn</div><div class="wert ${farbe(e.kursGewinn)}">${eur(e.kursGewinn, true)}</div><div class="unter">Wertänderung ohne Käufe/Verkäufe</div></div>
-        <div class="kachel"><div class="titel">Dividenden im Zeitraum</div><div class="wert ${farbe(e.dividenden)}">${eur(e.dividenden)}</div><div class="unter">${e.steuern ? 'Steuern/Gebühren je Wertpapier: ' + eur(e.steuern) : 'netto, nach Steuern'}</div></div>
-        <div class="kachel"><div class="titel">Wert am Anfang</div><div class="wert">${eur(e.wertVon)}</div><div class="unter">${datumDE(zr.von)}</div></div>
-        <div class="kachel"><div class="titel">Käufe / Verkäufe</div><div class="wert">${eur0(e.zufluss)}</div><div class="unter">Verkäufe: ${eur0(e.abfluss)}</div></div>
-        <div class="kachel"><div class="titel">Gewinn seit Kauf (Bestand)</div><div class="wert ${farbe(wert - kosten)}">${eur(wert - kosten, true)}</div><div class="unter">${proz(kosten ? (wert - kosten) / kosten : null)} auf ${eur0(kosten)} Kaufwert</div></div>
+      <div class="karte dash-kopf">
+        <div class="dash-ring-box">${ringHtml(auf.teile, eur0(wert), auf.titel)}</div>
+        <div class="dash-haupt">
+          <div class="dash-name">${esc(name)} <span class="leise klein">· ${best.length} Wertpapiere · Stand ${datumDE(zr.bis)}</span></div>
+          <div class="dk-t">Depotwert <span class="badge ${farbe(kz.ttwror || 0)}" title="${esc(TIPP.ttwror)}">${proz(kz.ttwror)}</span></div>
+          <div class="dash-wert">${eur(wert)}</div>
+          <table class="dash-mini"><tr><td>Wert am ${datumDE(R.plusTage(zr.von, -1))}</td><td class="z">${eur(e.wertVon)}</td></tr>
+            <tr><td>Investiert im Zeitraum</td><td class="z">${eur(e.zufluss - e.abfluss, true)}</td></tr></table>
+        </div>
+        <div class="dash-kennzahlen">
+          ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), 'Kursänderung plus Dividenden, abzüglich Steuern/Gebühren – Käufe und Verkäufe verfälschen die Zahl nicht.')}
+          ${kenn('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), 'Wertänderung der Wertpapiere ohne Käufe und Verkäufe.')}
+          ${kenn('IZF', proz(kz.izf), farbe(kz.izf || 0), TIPP.izf)}
+          ${kenn('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror)}
+          ${kenn('Dividenden', eur(e.dividenden), '', 'Im Zeitraum erhaltene Ausschüttungen (netto).')}
+          ${kenn('Realisiert', eur(realisiert, true), farbe(realisiert), 'Gewinne/Verluste aus Verkäufen im Zeitraum (Erlös minus Kaufwert der verkauften Stücke).')}
+          ${tag ? kenn('Heute', eur(tag.diff, true) + ` <span class="klein">${proz(tag.proz)}</span>`, farbe(tag.diff), 'Veränderung seit dem letzten Handelstag.') : ''}
+        </div>
       </div>
-      <h2>Verlauf</h2><div class="karte diagramm">${diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div>
-      <h2>Wertpapiere im Zeitraum</h2>
-      ${tabelle('zr', [
-        { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), k: () => 'name' },
-        { t: 'Wert Anfang', tip: 'Was deine Stücke am Beginn des Zeitraums wert waren.', z: 1, pc: 1, w: r => r.wertVon, a: r => eur(r.wertVon) },
-        { t: 'Käufe', tip: 'Geld, das du im Zeitraum in Käufe gesteckt hast.', z: 1, pc: 1, w: r => r.zu, a: r => r.zu ? eur(r.zu) : '' },
-        { t: 'Verkäufe', tip: 'Geld, das du im Zeitraum aus Verkäufen bekommen hast.', z: 1, pc: 1, w: r => r.ab, a: r => r.ab ? eur(r.ab) : '' },
-        { t: 'Dividenden', tip: 'Im Zeitraum erhaltene Ausschüttungen (netto).', z: 1, pc: 1, w: r => r.div, a: r => r.div ? eur(r.div) : '' },
-        { id: 'abgaben', t: 'Steuern/Gebühren', tip: TIPP.abgaben + '\n\nHier: im gewählten Zeitraum.', z: 1, pc: 1, aus: 1, w: r => r.abg, a: r => r.abg ? eur(r.abg, true) : '', k: r => farbe(r.abg) },
-        { t: 'Wert Ende', tip: 'Was deine Stücke am Ende des Zeitraums wert sind.', z: 1, w: r => r.wertBis, a: r => eur(r.wertBis) },
-        { t: 'Gewinn €', tip: 'Was du im Zeitraum mit dem Wertpapier verdient (oder verloren) hast – Kursänderung plus Dividenden, abzüglich Steuern/Gebühren.\nKäufe und Verkäufe verfälschen die Zahl nicht.', z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
-        { t: 'Gewinn %', tip: 'Gewinn im Zeitraum in Prozent vom eingesetzten Kapital (Wert am Anfang plus Käufe im Zeitraum).', z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
-        ...kzMit('Hier: im gewählten Zeitraum.')
-      ], zrListe, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
-        fuss: ['Summe', fussZahl(e.wertVon), fussZahl(e.zufluss), fussZahl(e.abfluss), fussZahl(e.dividenden), fussZahl(e.steuern), fussZahl(e.wertBis), fussZahl(e.gewinn), { a: proz(e.prozent), k: farbe(e.gewinn) }, ...kzFuss(kzAlle)] })}
-      <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Weitere Spalten (z. B. IZF, TTWROR, Steuern/Gebühren) über ⚙ oben rechts in der Tabelle.</p>`;
+      <div class="dash-zwei">
+        <div><h2>Wertentwicklung</h2><div class="karte diagramm">${diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div></div>
+        <div><h2>Performance</h2><div class="karte diagramm">${renditeDiagramm(kz.reihe)}</div></div>
+      </div>
+      <div class="dash-vier">
+        <div><h2>Rendite</h2><div class="karte"><table class="dash-tab"><tbody>
+          <tr><td class="leise klein">seit ${datumDE(zr.von)}</td><td class="z leise klein">in EUR</td></tr>
+          ${zeile('Depotwert', eur(wert))}${zeile('Wert am Anfang', eur(e.wertVon))}${zeile('Käufe', eur(e.zufluss))}${zeile('Verkäufe', eur(e.abfluss))}
+          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn))}${zeile('Dividenden', eur(e.dividenden))}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), TIPP.abgaben)}
+          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b> ' + proz(e.prozent), farbe(e.gewinn))}${zeile('Realisiert', eur(realisiert, true), farbe(realisiert))}
+          ${zeile('IZF', proz(kz.izf), farbe(kz.izf || 0), TIPP.izf)}${zeile('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror)}${zeile('TTWROR p. a.', proz(kz.ttwrorPa), farbe(kz.ttwrorPa || 0), TIPP.ttwrorPa)}
+        </tbody></table></div></div>
+        <div><h2 class="zeile-h">Allokation ${tx.length ? `<select id="dashKlasse">${tx.map((t, i) => `<option value="${i}" ${i === auf.nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}<a href="#klassen${auf.nr >= 0 ? '/' + auf.nr : ''}" class="mehr">Alle Analysen →</a></h2>
+          <div class="karte"><table class="dash-tab"><thead><tr><th></th><th class="z">Wert</th><th class="z">Anteil</th></tr></thead><tbody>
+          ${auf.teile.map(x => `<tr ${x.wp ? `class="klickbar" data-ziel="#wp/${x.wp}"` : ''}><td class="name"><i class="kl-punkt" style="background:${x.farbe}"></i>${esc(x.name)}</td><td class="z">${eur(x.wert)}</td><td class="z">${proz(x.wert / summe, false)}</td></tr>`).join('')}
+          </tbody></table>${tx.length ? '' : '<p class="leise klein">Tipp: Unter „Klassifizierung“ lassen sich Anlagekategorien und Regionen aus Portfolio Performance übernehmen.</p>'}</div></div>
+        <div><h2 class="zeile-h">Letzte Aktivitäten <a href="#buchungen" class="mehr">Alle Buchungen →</a></h2>
+          <div class="karte"><table class="dash-tab"><tbody>
+          ${akt.map(b => `<tr ${b.wp ? `class="klickbar" data-ziel="#wp/${b.wp}"` : ''}><td class="name"><div>${esc(b.wp ? wpName(b.wp) : ((Z.daten.konten.find(k => k.id === b.konto) || {}).name || ''))}</div><div class="leise klein">${datumDE(b.datum)}</div></td>
+            <td class="z"><span class="art-marke">${esc(ARTNAME[b.art] || b.art)}</span><div>${eur(b.betrag)}</div></td></tr>`).join('')}
+          </tbody></table></div></div>
+        <div><h2 class="zeile-h">Top Mover <span class="zeitwahl mini"><button data-mover="gewinner" class="${mover === 'gewinner' ? 'aktiv' : ''}">Gewinner</button><button data-mover="verlierer" class="${mover === 'verlierer' ? 'aktiv' : ''}">Verlierer</button></span><a href="#bestaende" class="mehr">Alle →</a></h2>
+          <div class="karte"><table class="dash-tab"><tbody>
+          ${top.map(w => `<tr class="klickbar" data-ziel="#wp/${w.wp}"><td class="name"><div>${esc(wpName(w.wp))}</div><div class="leise klein">${eur(w.wertBis)}</div></td>
+            <td class="z"><span class="badge ${farbe(w.gewinn)}">${proz(w.prozent)}</span><div class="${farbe(w.gewinn)}">${eur(w.gewinn, true)}</div></td></tr>`).join('') || '<tr><td class="leise">Keine Daten im Zeitraum.</td></tr>'}
+          </tbody></table></div></div>
+      </div>`;
+    const kl = $('#dashKlasse'); if (kl) kl.onchange = () => { localStorage.setItem('depot.dashKlasse', kl.value); uebersicht(); };
+    document.querySelectorAll('[data-mover]').forEach(b => b.onclick = () => { localStorage.setItem('depot.dashMover', b.dataset.mover); uebersicht(); });
     zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 
@@ -410,10 +491,17 @@
     const imBest = new Set(best.map(b => b.wp));
     const kzSumme = R.kennzahlen(Z.daten, [...imBest].map(w => erster.get(w)).filter(Boolean).sort()[0] || Z.stichtag, Z.stichtag, df, imBest);
     const posten = best.reduce((s, b) => s + b.posten, 0);
+    // Zeitraum-Spalten (gewählter Zeitraum oben): Gewinn, Käufe, Verkäufe, Dividenden im Zeitraum; IZF/TTWROR nur, wenn eingeblendet (aufwendig)
+    const zr = zeitraum(), zrMap = zeitraumJeWp(zr, df), leerZr = { wertVon: 0, wertBis: 0, zu: 0, ab: 0, div: 0, abg: 0, gewinn: 0, prozent: null };
+    const anCfg = spaltenCfg('best').an || [], zrKzAn = anCfg.includes('zrIzf') || anCfg.includes('zrTtwror');
+    best.forEach(b => { b.zr = zrMap.get(b.wp) || leerZr; b.zrKz = zrKzAn ? R.kennzahlen(Z.daten, zr.von, zr.bis, df, b.wp) : {}; });
+    const zrSum = k => best.reduce((s, b) => s + b.zr[k], 0), zrG = zrSum('gewinn'), zrBasis = zrSum('wertVon') + zrSum('zu');
+    const zrKzSumme = zrKzAn ? R.kennzahlen(Z.daten, zr.von, zr.bis, df, imBest) : {};
+    const zrTxt = `\n\nZeitraum: ${datumDE(zr.von)} – ${datumDE(zr.bis)} (Knöpfe oben).`;
     const fw = (k, t, tip) => `<button data-bfilter="${k}" class="${filter === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${k === 'offen' ? offen.length : k === 'zu' ? zu.size : offen.length + zu.size}</span></button>`;
-    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Bestände</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>
-      <div class="zeitwahl" style="margin:0">${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div>
-      ${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Wertpapiere</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>
+      <div class="zeitwahl" style="margin:0">${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div></div>
+      ${zeitwahlHtml()}
       ${tabelle('best', [
         { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs && !r.geschlossen ? '<span class="marke-leise">ohne Kurs</span>' : '') + (r.geschlossen ? '<span class="marke-leise" title="Letzte Buchung: ' + datumDE(r.letzter) + '">geschlossen</span>' : ''), k: r => r.geschlossen ? 'name leise' : 'name' },
         { t: 'Depot', tip: TIPP.depot, pc: 1, w: r => [...r.depots].map(depotName).join(', ') },
@@ -435,11 +523,21 @@
         { id: 'kaufgeb', t: 'Kaufgebühren', tip: TIPP.kaufgeb, z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren > 0.005 ? eur(r.gebuehren) : '' },
         { id: 'realisiert', t: 'Realisiert', tip: TIPP.realisiert, z: 1, pc: 1, aus: 1, w: r => r.realisiert, a: r => Math.abs(r.realisiert) > 0.005 ? eur(r.realisiert, true) : '', k: r => farbe(r.realisiert) },
         { id: 'ergebnis', t: 'Abs. Perf. € (inkl. Verkäufe)', tip: TIPP.ergebnis, z: 1, w: r => r.ergebnis, a: r => eur(r.ergebnis, true), k: r => farbe(r.ergebnis) },
-        { id: 'ergebnisProz', t: 'Abs. Perf. % (inkl. Verkäufe)', tip: TIPP.ergebnisProz, z: 1, aus: 1, w: r => r.ergebnisProz, a: r => proz(r.ergebnisProz), k: r => farbe(r.ergebnis) }
+        { id: 'ergebnisProz', t: 'Abs. Perf. % (inkl. Verkäufe)', tip: TIPP.ergebnisProz, z: 1, aus: 1, w: r => r.ergebnisProz, a: r => proz(r.ergebnisProz), k: r => farbe(r.ergebnis) },
+        { id: 'zrGewinn', t: 'Gewinn im Zeitraum €', tip: 'Was du im gewählten Zeitraum mit dem Wertpapier verdient (oder verloren) hast – Kursänderung plus Dividenden, abzüglich Steuern/Gebühren. Käufe und Verkäufe verfälschen die Zahl nicht.' + zrTxt, z: 1, w: r => r.zr.gewinn, a: r => Math.abs(r.zr.gewinn) > 0.005 ? eur(r.zr.gewinn, true) : '', k: r => farbe(r.zr.gewinn) },
+        { id: 'zrProz', t: 'Gewinn im Zeitraum %', tip: 'Gewinn im Zeitraum in Prozent vom eingesetzten Kapital (Wert am Anfang plus Käufe im Zeitraum).' + zrTxt, z: 1, w: r => r.zr.prozent, a: r => r.zr.prozent == null ? '' : proz(r.zr.prozent), k: r => farbe(r.zr.gewinn) },
+        { id: 'zrVon', t: 'Wert am Anfang', tip: 'Was die Stücke am Beginn des Zeitraums wert waren.' + zrTxt, z: 1, pc: 1, aus: 1, w: r => r.zr.wertVon, a: r => r.zr.wertVon ? eur(r.zr.wertVon) : '' },
+        { id: 'zrZu', t: 'Käufe im Zeitraum', tip: 'Geld, das du im Zeitraum in Käufe gesteckt hast.' + zrTxt, z: 1, pc: 1, aus: 1, w: r => r.zr.zu, a: r => r.zr.zu ? eur(r.zr.zu) : '' },
+        { id: 'zrAb', t: 'Verkäufe im Zeitraum', tip: 'Geld, das du im Zeitraum aus Verkäufen bekommen hast.' + zrTxt, z: 1, pc: 1, aus: 1, w: r => r.zr.ab, a: r => r.zr.ab ? eur(r.zr.ab) : '' },
+        { id: 'zrDiv', t: 'Dividenden im Zeitraum', tip: 'Im Zeitraum erhaltene Ausschüttungen (netto).' + zrTxt, z: 1, pc: 1, aus: 1, w: r => r.zr.div, a: r => r.zr.div ? eur(r.zr.div) : '' },
+        { id: 'zrIzf', t: 'IZF im Zeitraum', tip: TIPP.izf + zrTxt, z: 1, aus: 1, w: r => r.zrKz.izf, a: r => proz(r.zrKz.izf), k: r => farbe(r.zrKz.izf || 0) },
+        { id: 'zrTtwror', t: 'TTWROR im Zeitraum', tip: TIPP.ttwror + zrTxt, z: 1, aus: 1, w: r => r.zrKz.ttwror, a: r => proz(r.zrKz.ttwror), k: r => farbe(r.zrKz.ttwror || 0) }
       ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
         fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz(kosten ? (summe - kosten) / kosten : null), k: farbe(summe - kosten) }, fussZahl(div), posten, '',
-          fussZahl(summe - kosten + div + abg), { a: proz(kosten ? (summe - kosten + div + abg) / kosten : null), k: farbe(summe - kosten + div + abg) }, ...kzFuss(kzSumme), fussZahl(abg), fussZahl(geb), fussZahl(real), fussZahl(erg), ''] })}
-      <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Ein Klick auf ein Wertpapier zeigt jeden einzelnen Kauf und die Verkaufs-Vorschau. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
+          fussZahl(summe - kosten + div + abg), { a: proz(kosten ? (summe - kosten + div + abg) / kosten : null), k: farbe(summe - kosten + div + abg) }, ...kzFuss(kzSumme), fussZahl(abg), fussZahl(geb), fussZahl(real), fussZahl(erg), '',
+          fussZahl(zrG), { a: proz(zrBasis > 0 ? zrG / zrBasis : null), k: farbe(zrG) }, fussZahl(zrSum('wertVon')), fussZahl(zrSum('zu')), fussZahl(zrSum('ab')), fussZahl(zrSum('div')),
+          { a: proz(zrKzSumme.izf), k: farbe(zrKzSumme.izf || 0) }, { a: proz(zrKzSumme.ttwror), k: farbe(zrKzSumme.ttwror || 0) }] })}
+      <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Die Spalten „… im Zeitraum“ richten sich nach den Zeitraum-Knöpfen oben; die übrigen gelten seit dem Kauf. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
     document.querySelectorAll('[data-bfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.bestFilter', b.dataset.bfilter); bestaende(); });
     zeitwahlVerbinden(); tabellenVerbinden();
   }
@@ -539,7 +637,7 @@
     if (sma200) diaLinien.push({ name: '200-Tage-Linie', farbe: FARBE.sma200, punkte: kursPunkte.map(p => ({ datum: p.datum, wert: p.s200 })) });
     if (sma50) diaLinien.push({ name: '50-Tage-Linie', farbe: FARBE.sma50, punkte: kursPunkte.map(p => ({ datum: p.datum, wert: p.s50 })) });
     const diaMarken = buchungsMarken(Z.daten.buchungen.filter(b => b.wp === id && (!df || !b.depot || df.includes(b.depot))), dOpt, false);
-    inhalt().innerHTML = `<p><a href="#bestaende">‹ Bestände</a></p>
+    inhalt().innerHTML = `<p><a href="#bestaende">‹ Wertpapiere</a></p>
       <h1>${esc(w.name)}</h1>
       <p class="leise">${[w.isin && 'ISIN ' + w.isin, w.wkn && 'WKN ' + w.wkn, w.ticker && 'Ticker ' + w.ticker, w.waehrung].filter(Boolean).map(esc).join(' · ')}</p>
       ${zeitwahlHtml()}
@@ -896,6 +994,34 @@
       meldung(k.length + ' Klassifizierungen übernommen: ' + k.map(t => t.name).join(', ') + '.');
     });
   }
+  /** Klassifizierung als Baum: Klasse → Unterklassen + Wertpapiere (Wert × Gewicht), mit Farben (f) */
+  function klassenBaum(t, best) {
+    const jeWp = new Map(best.map(b => [b.wp, b]));
+  // Baum: Klasse → Unterklassen + Wertpapiere (Wert × Gewicht)
+  const knoten = new Map(t.klassen.map(k => [k.id, { ...k, kinder: [], wert: 0, gewinn: 0 }]));
+  let wurzel = null; const zugeordnet = new Map();
+  for (const k of knoten.values()) { const e = k.eltern && knoten.get(k.eltern); if (e) e.kinder.push(k); else if (!wurzel) wurzel = k; }
+  for (const k of knoten.values()) {
+    for (const z of k.zuordnungen) {
+      const b = jeWp.get(z.wp); if (!b) continue;
+      k.kinder.push({ name: wpName(z.wp), wp: z.wp, wert: b.wert * z.gewicht, gewinn: b.gewinn * z.gewicht, kinder: [], rang: 1e9 });
+      zugeordnet.set(z.wp, (zugeordnet.get(z.wp) || 0) + z.gewicht);
+    }
+  }
+  const ohne = best.filter(b => (zugeordnet.get(b.wp) || 0) < 0.999);
+  if (ohne.length) wurzel.kinder.push({ name: 'Ohne Klassifizierung', farbe: '#666666', rang: 2e9, wert: 0, gewinn: 0,
+    kinder: ohne.map(b => { const g = 1 - (zugeordnet.get(b.wp) || 0); return { name: wpName(b.wp), wp: b.wp, wert: b.wert * g, gewinn: b.gewinn * g, kinder: [] }; }) });
+  const summieren = k => { if (k.kinder.length) { k.kinder.forEach(summieren); k.wert = k.kinder.reduce((s, x) => s + x.wert, 0); k.gewinn = k.kinder.reduce((s, x) => s + x.gewinn, 0); }
+    k.kinder = k.kinder.filter(x => x.wert > 0.005).sort((a, b) => (a.wp ? 1 : 0) - (b.wp ? 1 : 0) || (a.wp ? b.wert - a.wert : (a.rang || 0) - (b.rang || 0))); };
+  summieren(wurzel);
+  // Farben: Klassen ohne eigene Farbe erben sie, Wertpapiere heller
+  const hell = (hex, f) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#888'; const n = parseInt(m[1], 16);
+    return '#' + [16, 8, 0].map(s => Math.round(((n >> s) & 255) + (255 - ((n >> s) & 255)) * f).toString(16).padStart(2, '0')).join(''); };
+  const faerben = (k, f) => { k.f = k.wp ? hell(f, 0.6) : (k.farbe || hell(f, 0.3)); k.kinder.forEach(x => faerben(x, k.wp ? k.f : (k.farbe || f))); };
+  faerben(wurzel, '#8b87e8'); wurzel.f = '#8b87e8';
+    return wurzel;
+  }
+
   function klassen(arg) {
     const tx = Z.daten.klassifizierungen || [];
     if (!tx.length) {
@@ -908,29 +1034,7 @@
     const nr = Math.max(0, Math.min(tx.length - 1, parseInt(arg, 10) || 0)), t = tx[nr];
     const df = depotFilter();
     const best = R.bestaende(R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag));
-    const jeWp = new Map(best.map(b => [b.wp, b])), gesamt = best.reduce((s, b) => s + b.wert, 0);
-    // Baum: Klasse → Unterklassen + Wertpapiere (Wert × Gewicht)
-    const knoten = new Map(t.klassen.map(k => [k.id, { ...k, kinder: [], wert: 0, gewinn: 0 }]));
-    let wurzel = null; const zugeordnet = new Map();
-    for (const k of knoten.values()) { const e = k.eltern && knoten.get(k.eltern); if (e) e.kinder.push(k); else if (!wurzel) wurzel = k; }
-    for (const k of knoten.values()) {
-      for (const z of k.zuordnungen) {
-        const b = jeWp.get(z.wp); if (!b) continue;
-        k.kinder.push({ name: wpName(z.wp), wp: z.wp, wert: b.wert * z.gewicht, gewinn: b.gewinn * z.gewicht, kinder: [], rang: 1e9 });
-        zugeordnet.set(z.wp, (zugeordnet.get(z.wp) || 0) + z.gewicht);
-      }
-    }
-    const ohne = best.filter(b => (zugeordnet.get(b.wp) || 0) < 0.999);
-    if (ohne.length) wurzel.kinder.push({ name: 'Ohne Klassifizierung', farbe: '#666666', rang: 2e9, wert: 0, gewinn: 0,
-      kinder: ohne.map(b => { const g = 1 - (zugeordnet.get(b.wp) || 0); return { name: wpName(b.wp), wp: b.wp, wert: b.wert * g, gewinn: b.gewinn * g, kinder: [] }; }) });
-    const summieren = k => { if (k.kinder.length) { k.kinder.forEach(summieren); k.wert = k.kinder.reduce((s, x) => s + x.wert, 0); k.gewinn = k.kinder.reduce((s, x) => s + x.gewinn, 0); }
-      k.kinder = k.kinder.filter(x => x.wert > 0.005).sort((a, b) => (a.wp ? 1 : 0) - (b.wp ? 1 : 0) || (a.wp ? b.wert - a.wert : (a.rang || 0) - (b.rang || 0))); };
-    summieren(wurzel);
-    // Farben: Klassen ohne eigene Farbe erben sie, Wertpapiere heller
-    const hell = (hex, f) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#888'; const n = parseInt(m[1], 16);
-      return '#' + [16, 8, 0].map(s => Math.round(((n >> s) & 255) + (255 - ((n >> s) & 255)) * f).toString(16).padStart(2, '0')).join(''); };
-    const faerben = (k, f) => { k.f = k.wp ? hell(f, 0.6) : (k.farbe || hell(f, 0.3)); k.kinder.forEach(x => faerben(x, k.wp ? k.f : (k.farbe || f))); };
-    faerben(wurzel, '#8b87e8'); wurzel.f = '#8b87e8';
+    const gesamt = best.reduce((s, b) => s + b.wert, 0), wurzel = klassenBaum(t, best);
     const tiefe = k => 1 + Math.max(0, ...k.kinder.map(tiefe)), T = tiefe(wurzel) - 1;
     // Ringdiagramm (Sunburst)
     const G = 640, M = G / 2, r0 = T > 2 ? 90 : 120, ring = (M - 6 - r0) / Math.max(1, T);
@@ -1173,7 +1277,7 @@
     const y = window.scrollY;
     try {
       switch (ansicht) {
-        case 'bestaende': bestaende(); break;
+        case 'bestaende': case 'wertpapiere': bestaende(); break;
         case 'posten': posten(arg); break;
         case 'wp': wertpapier(arg); break;
         case 'buchungen': buchungen(); break;

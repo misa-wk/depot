@@ -232,8 +232,12 @@
     const vorher = plusTage(von, -1), wertVon = wert(vorher);
     const fl = [{ t: epoch(vorher), a: -wertVon }];
     let faktor = 1, vorWert = wertVon, zuS = 0, abS = 0;
+    // opt.punkte: aufsteigende Tage → Verlauf der zeitgewichteten Rendite (für das Performance-Diagramm)
+    const pkt = opt.punkte || [], reihe = []; let j = 0;
+    const bisVor = grenze => { while (j < pkt.length && pkt[j] < grenze) { const d = pkt[j++]; if (d < von) continue; reihe.push({ datum: d, wert: vorWert > EPS ? faktor * wert(d) / vorWert - 1 : faktor - 1 }); } };
     while (i < liste.length && liste[i].datum <= bis) {
       const tag = liste[i].datum;
+      bisVor(tag);
       // Wertänderung bis zum Vortag (Bestand unverändert), dann der Tag selbst mit seinen Flüssen – wie die tägliche Rechnung in PP
       const vortag = wert(plusTage(tag, -1));
       if (vorWert > EPS) faktor *= vortag / vorWert;
@@ -244,6 +248,7 @@
       vorWert = mve; zuS += zu; abS += ab;
       fl.push({ t: epoch(tag), a: ab - zu });
     }
+    bisVor(plusTage(bis, 1));
     const wertBis = wert(bis);
     if (vorWert > EPS) faktor *= wertBis / vorWert;
     fl.push({ t: epoch(bis), a: wertBis });
@@ -251,7 +256,7 @@
     const aktiv = wertVon > EPS || zuS > EPS;
     const ttwror = aktiv ? faktor - 1 : null;
     return { wertVon, wertBis, zu: zuS, ab: abS, gewinn: wertBis - wertVon - zuS + abS, ttwror,
-      ttwrorPa: ttwror == null || faktor <= 0 ? null : Math.pow(faktor, 365 / tage) - 1, izf: aktiv ? xirr(fl.filter(f => Math.abs(f.a) > EPS || f === fl[0])) : null, tage };
+      ttwrorPa: ttwror == null || faktor <= 0 ? null : Math.pow(faktor, 365 / tage) - 1, izf: aktiv ? xirr(fl.filter(f => Math.abs(f.a) > EPS || f === fl[0])) : null, tage, reihe };
   }
 
   /** Gleitender Durchschnitt über n Kurstage für ein Wertpapier → Funktion(index) */
