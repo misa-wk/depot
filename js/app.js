@@ -1127,7 +1127,22 @@
   }
 
   // ---------- Handy: über „Teilen“ an die App geschickte PDFs ----------
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Teilen weiter */ });
+  const teilenStand = { sw: 'serviceWorker' in navigator ? 'wird angemeldet …' : 'vom Browser nicht unterstützt', install: null };
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').then(() => { teilenStand.sw = 'aktiv'; }, e => { teilenStand.sw = 'Fehler: ' + (e.message || e); });
+  else if ('serviceWorker' in navigator) teilenStand.sw = 'nur online (https)';
+  // Chrome/Edge melden, wenn die Seite als App installiert werden kann
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); teilenStand.install = e; if (location.hash === '#einstellungen') zeigen(); });
+  window.addEventListener('appinstalled', () => { teilenStand.install = null; meldung('Depot ist als App installiert. Teilen-Eintrag erscheint ggf. nach einer Minute.'); });
+  function teilenHtml() {
+    const app = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: minimal-ui)').matches;
+    return `<h2>Am Handy teilen</h2><div class="karte"><p class="leise klein" style="margin-top:0">Damit „Depot“ beim Teilen einer PDF erscheint, muss die App installiert sein und der Hintergrund-Helfer laufen.</p>
+      <table class="eng"><tbody>
+        <tr><td>Hintergrund-Helfer</td><td class="${teilenStand.sw === 'aktiv' ? 'plus' : teilenStand.sw.startsWith('Fehler') ? 'minus' : 'leise'}">${esc(teilenStand.sw)}</td></tr>
+        <tr><td>Geöffnet als</td><td>${app ? '<span class="plus">installierte App</span>' : 'Browser-Seite'}</td></tr>
+        <tr><td>Browser</td><td class="leise klein">${esc((navigator.userAgent.match(/(EdgA|EdgiOS|Edg|SamsungBrowser|Firefox|CriOS|Chrome)\/[\d.]+/) || ['?'])[0])}</td></tr>
+      </tbody></table>
+      ${teilenStand.install ? '<p style="margin-bottom:0"><button id="appInstall" class="haupt">App installieren</button></p>' : app ? '' : '<p class="leise klein" style="margin-bottom:0">Der Browser bietet gerade keine Installation an (oder die App ist schon installiert).</p>'}</div>`;
+  }
   /** Nach dem Laden: liegen geteilte PDFs im Cache? Dann einlesen (true) */
   async function geteiltEinlesen() {
     if (!new URLSearchParams(location.search).has('geteilt') || !('caches' in window)) return false;
@@ -1379,6 +1394,7 @@
         return `<tr><td class="name">${esc(w.name)}</td><td class="nurpc leise">${esc(w.isin)}</td><td><input type="text" data-kuerzel="${w.id}" value="${esc(w.yahoo || '')}" placeholder="${esc(Kurse.kandidaten(w)[0] || 'automatisch')}" style="width:120px"></td>
           <td class="z" id="kp-${w.id}">${a ? eur(a.kurs) + (a.waehrung && a.waehrung !== 'EUR' ? ' <span class="leise">(' + esc(a.waehrung) + ')</span>' : '') : ''}</td><td><button data-kpruefen="${w.id}">Prüfen</button></td></tr>`; }).join('')}
       </tbody></table></div>` : '<p class="leise">Der Kursdienst ist noch nicht eingerichtet.</p>'}
+      ${teilenHtml()}
       ${Z.profil.quelle === 'onedrive' ? `<h2>Sicherungen</h2><div class="karte" id="sicherungen"><p class="leise" style="margin:0">Vor jedem Speichern wird die bisherige Fassung gesichert (die 10 neuesten bleiben). <button id="sichZeigen">Anzeigen</button></p></div>` : ''}
       <h2>Depots in diesem Bestand</h2>
       ${tabelle('dep', [
@@ -1418,6 +1434,7 @@
       try { await Ablage.speichern(Z.profil, Z.daten); meldung('Kürzel für „' + w.name + '“ gespeichert.'); } catch (e) { fehlerZeigen(e); }
     });
     $('#neuBestand').onclick = () => startseite(true);
+    if ($('#appInstall')) $('#appInstall').onclick = async () => { const e = teilenStand.install; teilenStand.install = null; e.prompt(); await e.userChoice; einstellungen(); };
     if ($('#odAnmelden')) $('#odAnmelden').onclick = () => OneDrive.anmelden(true);
     if ($('#odAbmelden')) $('#odAbmelden').onclick = () => { if (confirm('Von OneDrive abmelden? Die Daten bleiben im OneDrive.')) { OneDrive.abmelden(); start(); } };
     if ($('#odSuchen')) $('#odSuchen').onclick = async () => { try { const n = await Ablage.verbinden(); meldung(n ? n + ' Datenbestand/-bestände gefunden.' : 'Keine weiteren Datenbestände im OneDrive.'); kopfZeigen(); einstellungen(); } catch (e) { fehlerZeigen(e); } };
