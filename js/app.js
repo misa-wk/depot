@@ -1037,7 +1037,7 @@
   pdfWahl.type = 'file'; pdfWahl.accept = 'application/pdf,.pdf'; pdfWahl.multiple = true;
   pdfWahl.onchange = () => { const f = [...pdfWahl.files]; pdfWahl.value = ''; if (f.length) pdfLesen(f); };
   let imp = null;   // { erg: [Ergebnis je Datei], zeilen: [{ r, p, wp, depot, dublette, an }] }
-  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { window.testPdfLesen = (...a) => pdfLesen(...a); window.testImport = { imp: () => imp, ablegen: i => belegeAblegen(i), geteilt: () => geteiltEinlesen() }; }   // nur Testserver
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) { window.testPdfLesen = (...a) => pdfLesen(...a); window.testImport = { imp: () => imp, ablegen: i => belegeAblegen(i), geteilt: () => geteiltEinlesen(), ziel: (r, zs) => belegZiel(r, zs) }; }   // nur Testserver
   const ARTGRUPPE = a => a === 'einlieferung' ? 'kauf' : a === 'auslieferung' ? 'verkauf' : a;
   function wpFinden(p) {
     const l = Z.daten.wertpapiere;

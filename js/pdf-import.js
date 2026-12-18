@@ -112,13 +112,13 @@
   function tradeRepublic(t, zeilen) {
     const posten = [];
     if (/WERTPAPIERABRECHNUNG/.test(t)) {
-      const order = t.match(/(Kauf|Verkauf) am (\d\d\.\d\d\.\d{4}), um (\d\d:\d\d)/);   // auch „Limit-OrderKauf am“
+      const order = t.match(/(Kauf|Verkauf|BUY|SELL) am (\d\d\.\d\d\.\d{4}),? um (\d\d:\d\d)/);   // auch „Limit-OrderKauf am“ und „Market-Order BUY am … um …“
       const plan = t.match(/(?:Sparplanausführung|Ausführung von Saveback|Ausführung von Round up|Ausführung der Zeichnungsorder) am (\d\d\.\d\d\.\d{4})(?: um (\d\d:\d\d))?/);
       if (!order && !plan) return posten;
       const pos = zeileNach(zeilen, /^POSITION ANZAHL/).match(/^(.+) ([\d.,]+) Stk\. ([\d.,]+) EUR ([\d.]+,\d{2}) EUR$/) || [];
       const buchung = zeileNach(zeilen, /^VERRECHNUNGSKONTO WERTSTELLUNG/).match(/(-?[\d.]+,\d{2}) EUR$/);
       const { gebuehren, steuern } = abzuege(zeilen, /^ABRECHNUNG$/, /^GESAMT/);
-      const kauf = plan || order[1] === 'Kauf';
+      const kauf = plan || order[1] === 'Kauf' || order[1] === 'BUY';
       const kurswert = de(pos[4]);
       let betrag = buchung ? Math.abs(de(buchung[1])) : null;
       if (betrag == null && kurswert != null) betrag = kauf ? kurswert + gebuehren : kurswert - gebuehren - steuern;
