@@ -234,7 +234,7 @@
     let faktor = 1, vorWert = wertVon, zuS = 0, abS = 0;
     // opt.punkte: aufsteigende Tage → Verlauf der zeitgewichteten Rendite (für das Performance-Diagramm)
     const pkt = opt.punkte || [], reihe = []; let j = 0;
-    const bisVor = grenze => { while (j < pkt.length && pkt[j] < grenze) { const d = pkt[j++]; if (d < von) continue; reihe.push({ datum: d, wert: vorWert > EPS ? faktor * wert(d) / vorWert - 1 : faktor - 1 }); } };
+    const bisVor = grenze => { while (j < pkt.length && pkt[j] < grenze) { const d = pkt[j++]; if (d < von) continue; const w = wert(d); reihe.push({ datum: d, wert: vorWert > EPS ? faktor * w / vorWert - 1 : faktor - 1, depot: w, zu: zuS, ab: abS }); } };
     while (i < liste.length && liste[i].datum <= bis) {
       const tag = liste[i].datum;
       bisVor(tag);

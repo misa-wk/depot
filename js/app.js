@@ -574,13 +574,29 @@
     };
     const paOk = R.epoch(zr.bis) - R.epoch(zr.von) >= 89;
     const alleZeigen = localStorage.getItem('depot.perfAlle') === '1', ohneBestand = [];
+    const diaArt = localStorage.getItem('depot.perfDia') === 'ttwror' ? 'ttwror' : 'geld';
     const spalten = gruppen.map(g => {
       const passt = wp => !g.wps || g.wps.has(wp);
       const s = { wertVon: 0, wertBis: 0, zu: 0, ab: 0, div: 0, abg: 0, gewinn: 0 };
       for (const w of jeWp.values()) if (passt(w.wp)) for (const k in s) s[k] += w[k] || 0;
       if (g.wps && s.wertVon < 0.005 && s.wertBis < 0.005 && s.zu < 0.005 && s.ab < 0.005) return '';
       if (g.wps && s.wertBis < 0.005 && !alleZeigen) { ohneBestand.push(g.name); return ''; }
-      const kz = R.kennzahlen(Z.daten, zr.von, zr.bis, df, g.wps, { punkte });
+      // Diagramm erst ab dem ersten Kauf der Gruppe
+      const erster = Z.daten.buchungen.find(b => b.wp && (b.art === 'kauf' || b.art === 'einlieferung') && passt(b.wp) && (!df || df.includes(b.depot)));
+      const start = erster && erster.datum > zr.von ? erster.datum : zr.von;
+      const ga = R.epoch(start) - 1, gn = Math.max(1, Math.min(120, e1 - ga)), gp = [];
+      for (let i = 0; i <= gn; i++) gp.push(R.datumAus(ga + Math.round((e1 - ga) * i / gn)));
+      const kz = R.kennzahlen(Z.daten, zr.von, zr.bis, df, g.wps, { punkte: gp });
+      // Rendite auf eingesetztes Geld im Verlauf: Gewinn bis zum Tag ÷ höchstes bis dahin eingesetztes Geld (nach Steuern, wie die Kachel)
+      const kzN = R.kennzahlen(Z.daten, zr.von, zr.bis, df, g.wps, { punkte: gp, vorSteuern: false });
+      const geldReihe = []; { let j = 0, laufG = kzN.wertVon, maxG = kzN.wertVon; const bl = Z.daten.buchungen;
+        for (const p of kzN.reihe) {
+          for (; j < bl.length && bl[j].datum <= p.datum; j++) { const b = bl[j];
+            if (!b.wp || b.datum < zr.von || !passt(b.wp) || (df && !df.includes(b.depot))) continue;
+            if (b.art === 'kauf' || b.art === 'einlieferung') laufG += b.betrag; else if (b.art === 'verkauf' || b.art === 'auslieferung') laufG -= b.betrag; else continue;
+            maxG = Math.max(maxG, laufG); }
+          geldReihe.push({ datum: p.datum, wert: maxG > 0 ? (p.depot - kzN.wertVon - p.zu + p.ab) / maxG : 0 });
+        } }
       const realisiert = dr.verkauft.filter(t => t.verkaufDatum >= zr.von && t.verkaufDatum <= zr.bis && (!df || df.includes(t.depot)) && passt(t.wp)).reduce((x, t) => x + t.erloes - t.kosten, 0);
       const kurs = s.wertBis - s.wertVon - s.zu + s.ab;
       let lauf = s.wertVon, maxK = s.wertVon;
@@ -611,18 +627,20 @@
         </tbody></table>
         <div class="perf-titel" title="${esc(T.summe)}">Gesamtsumme</div>
         <div class="perf-summe" title="${esc(T.summe)}">${eur(s.wertBis)}</div>
-        <div class="perf-titel">Zeitgewichtete Rendite (TTWROR)</div>
-        <div class="perf-dia">${renditeDiagramm(kz.reihe, 'TTWROR ' + g.name)}</div>
+        <div class="perf-titel">${diaArt === 'ttwror' ? 'Zeitgewichtete Rendite (TTWROR) – wie sich die Wertpapiere entwickelt haben' : 'Rendite auf eingesetztes Geld – wie sich dein Geld entwickelt hat'}</div>
+        <div class="perf-dia">${diaArt === 'ttwror' ? renditeDiagramm(kz.reihe, 'TTWROR ' + g.name) : renditeDiagramm(geldReihe, 'Rendite auf eingesetztes Geld ' + g.name)}</div>
         <div class="perf-titel" title="Wie sich diese Gruppe in jedem Monat und Jahr entwickelt hat (zeitgewichtet, vor Steuern) – immer über die ganze Laufzeit.">Monatsrenditen in %</div>
         <div class="perf-hm">${heatmapHtml(monatsRenditen(df, g.wps))}</div>
       </div>`;
     }).join('');
     inhalt().innerHTML = `<h1 class="zeile-h">Performance ${tx.length > 1 ? `<select id="perfKlasse" title="Nach welcher Klassifizierung aufgeteilt wird">${tx.map((t, i) => `<option value="${i}" ${i === nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}</h1>
       ${zeitwahlHtml()}
+      <div class="zeile" style="margin:-6px 0 4px"><span class="leise klein">Diagramme zeigen</span><span class="zeitwahl mini"><button data-perfdia="geld" class="${diaArt === 'geld' ? 'aktiv' : ''}" title="${esc(T.geld)}">Rendite auf eingesetztes Geld</button><button data-perfdia="ttwror" class="${diaArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button></span></div>
       ${tx.length ? '' : '<p class="leise">Tipp: Mit einer Klassifizierung (z. B. Anlagekategorien aus Portfolio Performance) erscheinen hier Aktien, ETF, Edelmetalle … nebeneinander.</p>'}
       <div class="perf-raster">${spalten}</div>
       ${ohneBestand.length || alleZeigen ? `<p class="leise klein"><label><input type="checkbox" id="perfAlle" ${alleZeigen ? 'checked' : ''}> Auch Gruppen ohne heutigen Bestand zeigen${ohneBestand.length ? ' (' + ohneBestand.map(esc).join(', ') + ')' : ''}</label> – in „Gesamt“ sind sie immer enthalten.</p>` : ''}`;
     const kl = $('#perfKlasse'); if (kl) kl.onchange = () => { localStorage.setItem('depot.perfKlasse', kl.value); performance(); };
+    document.querySelectorAll('[data-perfdia]').forEach(b => b.onclick = () => { localStorage.setItem('depot.perfDia', b.dataset.perfdia); performance(); });
     const al = $('#perfAlle'); if (al) al.onchange = () => { localStorage.setItem('depot.perfAlle', al.checked ? '1' : ''); performance(); };
     zeitwahlVerbinden(); diagrammVerbinden();
   }
