@@ -869,8 +869,12 @@
   function verkaufteBewerten(teile, zr) {
     const vorher = R.plusTage(zr.von, -1);
     const ertr = R.durchrechnen(Z.daten, zr.bis).ertraege.filter(x => x.datum >= zr.von && x.datum <= zr.bis && x.posten);
+    const vb = new Map(Z.daten.buchungen.filter(b => b.art === 'verkauf' || b.art === 'auslieferung').map(b => [b.id, b]));
     return teile.map(t => {
-      const wert = t.erloes, abgaben = t.abgaben || 0, gewinn = wert - t.kosten, gesamt = gewinn + t.dividenden + abgaben;
+      // Erlös vor Abzug der Verkaufsgebühren und -steuern; diese stehen anteilig in „Steuern/Gebühren“ (unterm Strich wie netto)
+      const b = vb.get(t.verkaufId), anteil = b && b.stueck ? t.stueck / b.stueck : 0;
+      const vAbz = ((b && b.gebuehren) || 0) * anteil + ((b && b.steuern) || 0) * anteil;
+      const wert = t.erloes + vAbz, abgaben = (t.abgaben || 0) - vAbz, gewinn = wert - t.kosten, gesamt = gewinn + t.dividenden + abgaben;
       const jahre = Math.max((R.epoch(t.verkaufDatum) - R.epoch(t.datum)) / 365.25, 0);
       let zrGewinn = null, zrProzent = null;
       if (t.verkaufDatum >= zr.von && t.datum <= zr.bis) {
@@ -878,7 +882,7 @@
         if (t.datum >= zr.von) anfang = t.kosten;
         else { const k = R.kursAm(Z.daten, t.wp, vorher); anfang = t.stueck * (k ? k.kurs : t.kosten / t.stueck); }
         const div = ertr.filter(x => x.posten === t.id && x.depot === t.depot && x.datum <= t.verkaufDatum).reduce((s, x) => s + x.betrag, 0) * (t.stueckKauf ? t.stueck / t.stueckKauf : 0);
-        zrGewinn = wert - anfang + div; zrProzent = anfang > 0 ? zrGewinn / anfang : null;
+        zrGewinn = t.erloes - anfang + div; zrProzent = anfang > 0 ? zrGewinn / anfang : null;
       }
       return { ...t, abgaben, wert, gewinn, gesamt, jahre, zrGewinn, zrProzent, verkauft: true,
         prozent: t.kosten ? gewinn / t.kosten : 0, gesamtProzent: t.kosten ? gesamt / t.kosten : 0,
@@ -921,11 +925,12 @@
       { t: 'Kaufkurs', tip: 'Kurs, zu dem du bei diesem Kauf gekauft hast – ohne Gebühren.', z: 1, w: r => r.kaufkurs, a: r => eur(r.kaufkurs) },
       { id: 'kaufgeb', t: 'Kaufgebühren', tip: 'Gebühren dieses Kaufs (anteilig für die noch vorhandenen Stücke). Sie sind im Kaufwert enthalten.', z: 1, pc: 1, aus: 1, w: r => r.gebuehren || 0, a: r => r.gebuehren > 0.005 ? eur(r.gebuehren) : '' },
       { id: 'Kosten', t: 'Kaufwert', tip: mitV ? 'Was du für die Stücke dieser Zeile beim Kauf bezahlt hast, inklusive Kaufgebühren.' : 'Was du für die noch vorhandenen Stücke dieses Kaufs bezahlt hast, inklusive Kaufgebühren.', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
-      { id: 'Wert', t: modus === 'verkauft' ? 'Erlös' : 'Wert', tip: mitV ? 'Offene Käufe: was die Stücke heute wert sind.\nVerkaufte Käufe: was du beim Verkauf dafür bekommen hast (netto, nach Gebühren und Steuern).' : 'Was die Stücke dieses Kaufs heute wert sind.', z: 1, w: r => r.wert, a: r => eur(r.wert) },
+      { id: 'Wert', t: modus === 'verkauft' ? 'Erlös' : 'Wert', tip: mitV ? 'Offene Käufe: was die Stücke heute wert sind.\nVerkaufte Käufe: Verkaufserlös vor Gebühren und Steuern – die stehen unter „Steuern/Gebühren“.' : 'Was die Stücke dieses Kaufs heute wert sind.', z: 1, w: r => r.wert, a: r => eur(r.wert) },
       { t: 'Gewinn €', tip: TIPP.gewinnEur, z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
       { t: 'Gewinn %', tip: TIPP.gewinnProz, z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
       { t: 'Dividenden', tip: 'Ausschüttungen (netto), die auf die Stücke dieses Kaufs entfallen sind.', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
-      { id: 'abgaben', t: 'Steuern/Gebühren', tip: TIPP.abgaben, z: 1, pc: 1, aus: 1, w: r => r.abgaben || 0, a: r => Math.abs(r.abgaben || 0) > 0.005 ? eur(r.abgaben, true) : '', k: r => farbe(r.abgaben || 0) },
+      { id: 'abgaben', t: 'Steuern/Gebühren', tip: mitV ? 'Was dir von diesem Kauf abgezogen wurde: Gebühren und Steuern beim Verkauf (z. B. Abgeltungsteuer, Soli, Kirchensteuer) und Steuern, die direkt zu diesem Wertpapier gehören (z. B. Vorabpauschale). Erstattungen stehen mit Plus.' : TIPP.abgaben, z: 1, pc: 1, aus: 1, w: r => r.abgaben || 0, a: r => Math.abs(r.abgaben || 0) > 0.005 ? eur(r.abgaben, true) : '', k: r => farbe(r.abgaben || 0) },
+      { id: 'gesamtEur', t: 'Gesamt €', tip: mitV ? 'Was unterm Strich bei diesem Kauf herausgekommen ist: Erlös (bzw. heutiger Wert) minus Kaufwert, plus Dividenden, minus Steuern und Gebühren.' : 'Was unterm Strich bei diesem Kauf herausgekommen ist: heutiger Wert minus Kaufwert, plus Dividenden, minus Steuern und Gebühren.', z: 1, w: r => r.gesamt, a: r => eur(r.gesamt, true), k: r => farbe(r.gesamt) },
       { t: 'Gesamt %', tip: TIPP.gesamtProz, z: 1, pc: 1, w: r => r.gesamtProzent, a: r => proz(r.gesamtProzent), k: r => farbe(r.gesamt) },
       { t: 'p. a.', tip: 'Wie viel Prozent dieser Kauf im Durchschnitt pro Jahr gebracht hat – Dividenden eingerechnet.\nErst ab 1 Jahr Haltedauer.', z: 1, w: r => r.proJahr, a: r => proz(r.proJahr), k: r => farbe(r.proJahr || 0) },
       { t: 'Zeitraum €', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum (bei späterem Kauf ab dem Kaufdatum).', z: 1, w: r => r.zrGewinn, a: r => r.zrGewinn == null ? '' : eur(r.zrGewinn, true), k: r => farbe(r.zrGewinn || 0) },
@@ -938,6 +943,7 @@
         case 'Kosten': return fussZahl(kosten); case 'Wert': return fussZahl(wert);
         case 'Gewinn €': return fussZahl(wert - kosten); case 'Gewinn %': return { a: proz(kosten ? (wert - kosten) / kosten : null), k: farbe(wert - kosten) };
         case 'Dividenden': return fussZahl(div); case 'abgaben': return abg ? fussZahl(abg) : ''; case 'Zeitraum €': return fussZahl(zrg);
+        case 'gesamtEur': return fussZahl(wert - kosten + div + abg);
         case 'Gesamt %': return { a: proz(kosten ? (wert - kosten + div + abg) / kosten : null), k: farbe(wert - kosten + div + abg) };
         case 'Stück': return mitName ? '' : stk(sum(p => p.stueck));
         default: return '';
