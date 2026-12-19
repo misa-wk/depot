@@ -59,13 +59,16 @@
     if (von < erst) von = erst;
     return { von, bis };
   }
+  // Depot-Auswahl als eigene Gruppe (eigene Überschrift, am PC durch einen Strich vom Zeitraum getrennt)
+  function depotWahlHtml() {
+    const depots = Z.daten.depots.filter(d => !d.inaktiv || R.durchrechnen(Z.daten, Z.stichtag).lose.some(p => p.depot === d.id));
+    return depots.length > 1 ? `<div class="zeitwahl zw-depot"><span class="leise klein zw-titel">Depot</span><select id="depotWahl"><option value="">Alle Depots</option>${depots.map(d => `<option value="${d.id}" ${Z.depot === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>` : '';
+  }
   function zeitwahlHtml(mitDepot = true) {
     const zr = zeitraum();
-    const depots = Z.daten.depots.filter(d => !d.inaktiv || R.durchrechnen(Z.daten, Z.stichtag).lose.some(p => p.depot === d.id));
-    return `<div class="zeitwahl"><span class="leise klein zw-titel">Zeitraum</span>${ZEITEN.map(([k, t]) => `<button data-zeit="${k}" class="${Z.zeit.art === k ? 'aktiv' : ''}">${t}</button>`).join('')}
-      ${Z.zeit.art === 'eigen' ? `<span class="eigen"><input type="date" id="zVon" value="${zr.von}"> bis <input type="date" id="zBis" value="${zr.bis}"></span>` : `<span class="leise klein">&nbsp;${datumDE(zr.von)} – ${datumDE(zr.bis)}</span>`}
-      ${mitDepot && depots.length > 1 ? `<select id="depotWahl"><option value="">Alle Depots</option>${depots.map(d => `<option value="${d.id}" ${Z.depot === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : ''}
-    </div>`;
+    return `<div class="zeile kopfleiste"><div class="zeitwahl"><span class="leise klein zw-titel">Zeitraum</span>${ZEITEN.map(([k, t]) => `<button data-zeit="${k}" class="${Z.zeit.art === k ? 'aktiv' : ''}">${t}</button>`).join('')}
+      ${Z.zeit.art === 'eigen' ? `<span class="eigen"><input type="date" id="zVon" value="${zr.von}"> bis <input type="date" id="zBis" value="${zr.bis}"></span>` : `<span class="leise zw-info">${datumDE(zr.von)} – ${datumDE(zr.bis)}</span>`}
+    </div>${mitDepot ? depotWahlHtml() : ''}</div>`;
   }
   function zeitwahlVerbinden() {
     document.querySelectorAll('[data-zeit]').forEach(b => b.onclick = () => { Z.zeit = { ...Z.zeit, art: b.dataset.zeit }; zeitMerken(); zeigen(); });
@@ -633,9 +636,10 @@
         <div class="perf-hm">${heatmapHtml(monatsRenditen(df, g.wps))}</div>
       </div>`;
     }).join('');
-    inhalt().innerHTML = `<h1 class="zeile-h">Performance ${tx.length > 1 ? `<select id="perfKlasse" title="Nach welcher Klassifizierung aufgeteilt wird">${tx.map((t, i) => `<option value="${i}" ${i === nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}</h1>
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Performance</h1>
+      ${tx.length > 1 ? `<div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Aufteilung</span><select id="perfKlasse" title="Nach welcher Klassifizierung aufgeteilt wird">${tx.map((t, i) => `<option value="${i}" ${i === nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>` : ''}
+      <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Diagramm</span><button data-perfdia="geld" class="${diaArt === 'geld' ? 'aktiv' : ''}" title="${esc(T.geld)}">Rendite auf eingesetztes Geld</button><button data-perfdia="ttwror" class="${diaArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button></div></div>
       ${zeitwahlHtml()}
-      <div class="zeile" style="margin:-6px 0 4px"><span class="leise klein">Diagramme zeigen</span><span class="zeitwahl mini"><button data-perfdia="geld" class="${diaArt === 'geld' ? 'aktiv' : ''}" title="${esc(T.geld)}">Rendite auf eingesetztes Geld</button><button data-perfdia="ttwror" class="${diaArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button></span></div>
       ${tx.length ? '' : '<p class="leise">Tipp: Mit einer Klassifizierung (z. B. Anlagekategorien aus Portfolio Performance) erscheinen hier Aktien, ETF, Edelmetalle … nebeneinander.</p>'}
       <div class="perf-raster">${spalten}</div>
       ${ohneBestand.length || alleZeigen ? `<p class="leise klein"><label><input type="checkbox" id="perfAlle" ${alleZeigen ? 'checked' : ''}> Auch Gruppen ohne heutigen Bestand zeigen${ohneBestand.length ? ' (' + ohneBestand.map(esc).join(', ') + ')' : ''}</label> – in „Gesamt“ sind sie immer enthalten.</p>` : ''}`;
@@ -801,7 +805,7 @@
     const zrKzSumme = zrKzAn ? R.kennzahlen(Z.daten, zr.von, zr.bis, df, imBest) : {};
     const zrTxt = `\n\nZeitraum: ${datumDE(zr.von)} – ${datumDE(zr.bis)} (Knöpfe oben).`;
     const fw = (k, t, tip) => `<button data-bfilter="${k}" class="${filter === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${k === 'offen' ? offen.length : k === 'zu' ? zu.size : offen.length + zu.size}</span></button>`;
-    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Wertpapiere</h1><span class="leise">am ${datumDE(Z.stichtag)}</span>
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Wertpapiere</h1><span class="leise zw-info">am ${datumDE(Z.stichtag)}</span>
       <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Bestand</span>${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div>
       <div id="ansichtLeiste"></div></div>
       ${zeitwahlHtml()}
@@ -1499,8 +1503,8 @@
       <td class="z">${eur(x.wert)}</td><td class="z">${proz(gesamt ? x.wert / gesamt : 0, false)}</td><td class="z nurpc ${farbe(x.gewinn)}">${eur(x.gewinn, true)}</td></tr>`); liste(x, d + 1); } };
     liste(wurzel, 0);
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Klassifizierung</h1>
-      <div class="zeitwahl" style="margin:0">${tx.map((x, i) => `<button data-kl-nr="${i}" class="${i === nr ? 'aktiv' : ''}">${esc(x.name)}</button>`).join('')}</div>
-      ${zeitwahlHtml().replace('class="zeitwahl"', 'class="zeitwahl" style="margin:0"').replace(/<button[^]*?<\/span>/, '')}</div>
+      <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Aufteilung</span>${tx.map((x, i) => `<button data-kl-nr="${i}" class="${i === nr ? 'aktiv' : ''}">${esc(x.name)}</button>`).join('')}</div>
+      ${depotWahlHtml()}</div>
       <div class="kl-flaeche"><div class="karte kl-diagramm">${svg}</div>
       <div class="tabelle-rahmen kl-tabelle"><table><thead><tr><th>${esc(t.name)}</th><th class="z">Wert</th><th class="z">Anteil</th><th class="z nurpc" title="Kursgewinn der heutigen Stücke (ohne Dividenden)">Gewinn €</th></tr></thead>
       <tbody>${zeilen.join('')}</tbody><tfoot><tr><td>Summe</td><td class="z">${eur(gesamt)}</td><td class="z">100 %</td><td class="z nurpc"></td></tr></tfoot></table></div></div>

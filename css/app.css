@@ -320,6 +320,13 @@ table.hm tbody tr:hover td { filter: brightness(1.2); }
   .zeitwahl:not(.mini) > button + :not(button):not(.handy-menue) { margin-left: 14px; }
   .zeitwahl:not(.mini) > button.zw-extra { margin-left: 12px; border-radius: 6px; border-style: dashed; background: transparent; color: var(--leise); }
   .zeitwahl:not(.mini) > button.zw-extra:hover { color: var(--text); }
-  .zeitwahl:not(.mini) > select { margin-left: 14px; }
-  .zeile > .zeitwahl + .zeitwahl, .zeile > .zeitwahl.ansichten { margin-left: 10px !important; padding-left: 18px; border-left: 1px solid var(--linie2); }
+  .zeile > .zeitwahl + .zeitwahl, .zeile > .zeitwahl.ansichten, .zeile > h1 + .zeitwahl, .zeile > h1 + .zw-info + .zeitwahl { margin-left: 10px !important; padding-left: 18px; border-left: 1px solid var(--linie2); }
 }
+/* Einheitliche Seitenköpfe: Titel 20px, alle Knöpfe, Auswahlfelder und Angaben 13px, Gruppenüberschriften klein in Großbuchstaben */
+.kopfleiste { margin-bottom: 14px; row-gap: 8px; }
+.kopfleiste > .zeitwahl { margin: 0; }
+.zeitwahl > .zw-titel { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.zeitwahl .zw-titel + select { margin-left: 0; }
+.zw-info, .zeile > span.leise.klein { font-size: 13px; }
+.zeile > h1 + .zw-info { margin-left: -2px; }
+.zeitwahl select, .zeile > select { font-size: 13px; padding: 4px 8px; }
