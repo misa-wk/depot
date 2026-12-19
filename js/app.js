@@ -546,20 +546,23 @@
   }
 
   // ---------- Performance je Anlagekategorie (wie die Übersicht in Portfolio Performance) ----------
+  // Oberste Klassen einer Klassifizierung mit allen Wertpapieren darunter (Unterklassen eingeschlossen, Anteil ≥ 50 %)
+  function klassenGruppen(t) {
+    const gruppen = [], kn = new Map(t.klassen.map(k => [k.id, k]));
+    const wurzel = t.klassen.find(k => !k.eltern || !kn.has(k.eltern));
+    const sammeln = (k, s) => { (k.zuordnungen || []).forEach(z => { if ((z.gewicht == null ? 1 : z.gewicht) >= 0.5) s.add(z.wp); }); t.klassen.filter(x => x.eltern === k.id).forEach(x => sammeln(x, s)); return s; };
+    t.klassen.filter(k => wurzel && k.eltern === wurzel.id).sort((a, b) => (a.rang || 0) - (b.rang || 0))
+      .forEach(k => { const s = sammeln(k, new Set()); if (s.size) gruppen.push({ name: k.name, farbe: k.farbe, wps: s }); });
+    return gruppen;
+  }
+
   function performance() {
     const zr = zeitraum(), df = depotFilter();
     const tx = Z.daten.klassifizierungen || [];
     const gespeichert = localStorage.getItem('depot.perfKlasse');
     const nr = gespeichert != null && tx[+gespeichert] ? +gespeichert : Math.max(0, tx.findIndex(t => /anlage/i.test(t.name)));
     // Gruppen: oberste Klassen der Klassifizierung (mit allen Unterklassen), dazu „Gesamt“
-    const gruppen = [];
-    if (tx.length) {
-      const t = tx[nr], kn = new Map(t.klassen.map(k => [k.id, k]));
-      const wurzel = t.klassen.find(k => !k.eltern || !kn.has(k.eltern));
-      const sammeln = (k, s) => { (k.zuordnungen || []).forEach(z => { if ((z.gewicht == null ? 1 : z.gewicht) >= 0.5) s.add(z.wp); }); t.klassen.filter(x => x.eltern === k.id).forEach(x => sammeln(x, s)); return s; };
-      t.klassen.filter(k => wurzel && k.eltern === wurzel.id).sort((a, b) => (a.rang || 0) - (b.rang || 0))
-        .forEach(k => { const s = sammeln(k, new Set()); if (s.size) gruppen.push({ name: k.name, farbe: k.farbe, wps: s }); });
-    }
+    const gruppen = tx.length ? klassenGruppen(tx[nr]) : [];
     gruppen.push({ name: 'Gesamt', wps: null });
     const jeWp = zeitraumJeWp(zr, df), dr = R.durchrechnen(Z.daten, zr.bis);
     const e0 = R.epoch(zr.von) - 1, e1 = R.epoch(zr.bis), n = Math.max(1, Math.min(120, e1 - e0)), punkte = [];
@@ -895,15 +898,26 @@
     const zr = zeitraum(), df = depotFilter(), dr = R.durchrechnen(Z.daten, Z.stichtag);
     const modus = ['offen', 'verkauft', 'alle'].includes(localStorage.getItem('depot.postenFilter')) ? localStorage.getItem('depot.postenFilter') : 'offen';
     const imDepot = p => !df || df.includes(p.depot);
-    let offen = postenImZeitraum(R.bewerten(Z.daten, dr.lose.filter(imDepot), Z.stichtag), zr);
-    let weg = verkaufteBewerten(dr.verkauft.filter(imDepot), zr);
+    // Auswahl nach Anlagekategorie (Aktien, ETF, …): angeklickte Kategorien werden ausgeblendet
+    const tx = Z.daten.klassifizierungen || [], tA = tx[Math.max(0, tx.findIndex(t => /anlage/i.test(t.name)))];
+    const kats = tA ? klassenGruppen(tA) : [];
+    let ohne = []; try { ohne = JSON.parse(localStorage.getItem('depot.postenOhne') || '[]'); } catch (e) { ohne = []; }
+    if (kats.length) { const zugeordnet = new Set(kats.flatMap(k => [...k.wps])); kats.push({ name: 'Ohne Kategorie', rest: true, wps: { has: w => !zugeordnet.has(w) } }); }
+    const katVon = w => kats.find(k => k.wps.has(w));
+    const sichtbar = p => { const k = katVon(p.wp); return !k || !ohne.includes(k.name); };
+    const alleOffen = dr.lose.filter(imDepot), alleWeg = dr.verkauft.filter(imDepot);
+    const katZahl = k => (modus !== 'verkauft' ? alleOffen.filter(p => katVon(p.wp) === k).length : 0) + (modus !== 'offen' ? alleWeg.filter(p => katVon(p.wp) === k).length : 0);
+    const katKnoepfe = kats.filter(k => katZahl(k) > 0);
+    let offen = postenImZeitraum(R.bewerten(Z.daten, alleOffen.filter(sichtbar), Z.stichtag), zr);
+    let weg = verkaufteBewerten(alleWeg.filter(sichtbar), zr);
     const wps = [...new Set((modus === 'offen' ? offen : modus === 'verkauft' ? weg : offen.concat(weg)).map(p => p.wp))].sort((a, b) => wpName(a).localeCompare(wpName(b), 'de'));
     if (wpFilter) { offen = offen.filter(p => p.wp === wpFilter); weg = weg.filter(p => p.wp === wpFilter); }
     const lose = modus === 'offen' ? offen : modus === 'verkauft' ? weg : offen.concat(weg);
     const sum = f => lose.reduce((s, p) => s + f(p), 0);
     const fk = (k, t, n, tip) => `<button data-pfilter="${k}" class="${modus === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${n}</span></button>`;
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Einzelne Käufe</h1>
-      <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Käufe</span>${fk('offen', 'Offen', offen.length, 'Käufe, von denen du heute noch Stücke besitzt')}${fk('verkauft', 'Verkauft', weg.length, 'Käufe, deren Stücke schon verkauft sind – je Verkauf eine Zeile. Verkauft wird je Depot immer der älteste Kauf zuerst (wie beim Finanzamt).')}${fk('alle', 'Alle', offen.length + weg.length, 'Offene und verkaufte Käufe')}</div></div>
+      <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Käufe</span>${fk('offen', 'Offen', offen.length, 'Käufe, von denen du heute noch Stücke besitzt')}${fk('verkauft', 'Verkauft', weg.length, 'Käufe, deren Stücke schon verkauft sind – je Verkauf eine Zeile. Verkauft wird je Depot immer der älteste Kauf zuerst (wie beim Finanzamt).')}${fk('alle', 'Alle', offen.length + weg.length, 'Offene und verkaufte Käufe')}</div>
+      ${katKnoepfe.length > 1 ? `<div class="zeitwahl mehrfach" style="margin:0"><span class="leise klein zw-titel">Kategorie</span>${katKnoepfe.map(k => `<button data-pkat="${esc(k.name)}" class="${ohne.includes(k.name) ? 'aus' : 'aktiv'}" title="${ohne.includes(k.name) ? 'Ausgeblendet – klicken zum Einblenden' : 'Angezeigt – klicken zum Ausblenden'}">${k.farbe ? `<i class="kat-punkt" style="background:${k.farbe}"></i>` : ''}${esc(k.name)} <span class="leise">${katZahl(k)}</span></button>`).join('')}</div>` : ''}</div>
       ${zeitwahlHtml()}
       <div class="zeile"><select id="wpWahl"><option value="">Alle Wertpapiere</option>${wps.map(w => `<option value="${w}" ${w === wpFilter ? 'selected' : ''}>${esc(wpName(w))}</option>`).join('')}</select>
       <span class="leise klein">${lose.length} ${modus === 'offen' ? 'offene' : modus === 'verkauft' ? 'verkaufte' : ''} Käufe · „Zeitraum“-Spalten zeigen den Gewinn von ${datumDE(zr.von)} bis ${datumDE(zr.bis)} (bei späterem Kauf ab Kaufdatum${modus === 'offen' ? '' : ', bei Verkauf bis zum Verkaufstag'})</span></div>
@@ -911,6 +925,9 @@
       <p class="leise klein"><span class="marke-alt">Altbestand</span> Kauf vor 2009 – Kursgewinne sind steuerfrei. „Gesamt“ = Kursgewinn + anteilige Dividenden. „p. a.“ = durchschnittlicher Zuwachs pro Jahr (ab 1 Jahr Haltedauer).</p>`;
     $('#wpWahl').onchange = e => { location.hash = e.target.value ? '#posten/' + e.target.value : '#posten'; };
     document.querySelectorAll('[data-pfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.postenFilter', b.dataset.pfilter); posten(wpFilter); });
+    document.querySelectorAll('[data-pkat]').forEach(b => b.onclick = () => {
+      const n = b.dataset.pkat, neu = ohne.includes(n) ? ohne.filter(x => x !== n) : ohne.concat(n);
+      localStorage.setItem('depot.postenOhne', JSON.stringify(neu)); posten(wpFilter); });
     zeitwahlVerbinden(); tabellenVerbinden();
   }
   function postenTabelle(name, lose, mitName, sum, fuellen, modus = 'offen') {
@@ -1823,7 +1840,7 @@
   // ---------- Handy-Hilfen ----------
   /** Knopfleisten (Zeitraum, Filter, Ansicht …) bekommen ein Aufklappmenü; per CSS nur am Handy sichtbar, dort ohne Knöpfe */
   function knopfMenues(wurzel) {
-    wurzel.querySelectorAll('.zeitwahl:not(.mini):not([data-menue])').forEach(leiste => {
+    wurzel.querySelectorAll('.zeitwahl:not(.mini):not(.mehrfach):not([data-menue])').forEach(leiste => {
       const knoepfe = [...leiste.querySelectorAll(':scope > button')];
       if (knoepfe.length < 2) return;
       leiste.dataset.menue = '1';

@@ -330,3 +330,11 @@ table.hm tbody tr:hover td { filter: brightness(1.2); }
 .zw-info, .zeile > span.leise.klein { font-size: 13px; }
 .zeile > h1 + .zw-info { margin-left: -2px; }
 .zeitwahl select, .zeile > select { font-size: 13px; padding: 4px 8px; }
+
+/* Mehrfachauswahl (z. B. Kategorien bei Einzelne Käufe): ausgeblendete Einträge gedämpft und durchgestrichen */
+.zeitwahl.mehrfach button.aus { color: var(--leise); text-decoration: line-through; opacity: .7; }
+.zeitwahl.mehrfach button.aus:hover { opacity: 1; }
+.kat-punkt { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.zeitwahl.mehrfach button.aus .kat-punkt { opacity: .4; }
+/* Handy-Menü: zugeklappt bleibt zugeklappt, auch als Raster */
+.hmenue-liste[hidden] { display: none !important; }
