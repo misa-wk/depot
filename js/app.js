@@ -865,41 +865,72 @@
     });
   }
 
+  // Verkaufte Teile eines Kaufs (FIFO je Depot) so aufbereiten wie offene Posten: „Wert“ = Verkaufserlös, Haltedauer bis zum Verkauf
+  function verkaufteBewerten(teile, zr) {
+    const vorher = R.plusTage(zr.von, -1);
+    const ertr = R.durchrechnen(Z.daten, zr.bis).ertraege.filter(x => x.datum >= zr.von && x.datum <= zr.bis && x.posten);
+    return teile.map(t => {
+      const wert = t.erloes, abgaben = t.abgaben || 0, gewinn = wert - t.kosten, gesamt = gewinn + t.dividenden + abgaben;
+      const jahre = Math.max((R.epoch(t.verkaufDatum) - R.epoch(t.datum)) / 365.25, 0);
+      let zrGewinn = null, zrProzent = null;
+      if (t.verkaufDatum >= zr.von && t.datum <= zr.bis) {
+        let anfang;
+        if (t.datum >= zr.von) anfang = t.kosten;
+        else { const k = R.kursAm(Z.daten, t.wp, vorher); anfang = t.stueck * (k ? k.kurs : t.kosten / t.stueck); }
+        const div = ertr.filter(x => x.posten === t.id && x.depot === t.depot && x.datum <= t.verkaufDatum).reduce((s, x) => s + x.betrag, 0) * (t.stueckKauf ? t.stueck / t.stueckKauf : 0);
+        zrGewinn = wert - anfang + div; zrProzent = anfang > 0 ? zrGewinn / anfang : null;
+      }
+      return { ...t, abgaben, wert, gewinn, gesamt, jahre, zrGewinn, zrProzent, verkauft: true,
+        prozent: t.kosten ? gewinn / t.kosten : 0, gesamtProzent: t.kosten ? gesamt / t.kosten : 0,
+        proJahr: t.kosten > 0 && jahre >= 1 && wert + t.dividenden + abgaben > 0 ? Math.pow((wert + t.dividenden + abgaben) / t.kosten, 1 / jahre) - 1 : null,
+        altbestand: t.datum < '2009-01-01', einstand: t.kosten / t.stueck, gebuehren: t.gebuehren || 0, kaufkurs: (t.kosten - (t.gebuehren || 0)) / t.stueck };
+    });
+  }
+
   function posten(wpFilter) {
-    const zr = zeitraum(), df = depotFilter();
-    let lose = R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag);
-    if (wpFilter) lose = lose.filter(p => p.wp === wpFilter);
-    lose = postenImZeitraum(lose, zr);
+    const zr = zeitraum(), df = depotFilter(), dr = R.durchrechnen(Z.daten, Z.stichtag);
+    const modus = ['offen', 'verkauft', 'alle'].includes(localStorage.getItem('depot.postenFilter')) ? localStorage.getItem('depot.postenFilter') : 'offen';
+    const imDepot = p => !df || df.includes(p.depot);
+    let offen = postenImZeitraum(R.bewerten(Z.daten, dr.lose.filter(imDepot), Z.stichtag), zr);
+    let weg = verkaufteBewerten(dr.verkauft.filter(imDepot), zr);
+    const wps = [...new Set((modus === 'offen' ? offen : modus === 'verkauft' ? weg : offen.concat(weg)).map(p => p.wp))].sort((a, b) => wpName(a).localeCompare(wpName(b), 'de'));
+    if (wpFilter) { offen = offen.filter(p => p.wp === wpFilter); weg = weg.filter(p => p.wp === wpFilter); }
+    const lose = modus === 'offen' ? offen : modus === 'verkauft' ? weg : offen.concat(weg);
     const sum = f => lose.reduce((s, p) => s + f(p), 0);
-    const wps = [...new Set(R.durchrechnen(Z.daten, Z.stichtag).lose.map(p => p.wp))].sort((a, b) => wpName(a).localeCompare(wpName(b), 'de'));
-    inhalt().innerHTML = `<h1>Einzelne Käufe</h1>${zeitwahlHtml()}
+    const fk = (k, t, n, tip) => `<button data-pfilter="${k}" class="${modus === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${n}</span></button>`;
+    inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Einzelne Käufe</h1>
+      <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Käufe</span>${fk('offen', 'Offen', offen.length, 'Käufe, von denen du heute noch Stücke besitzt')}${fk('verkauft', 'Verkauft', weg.length, 'Käufe, deren Stücke schon verkauft sind – je Verkauf eine Zeile. Verkauft wird je Depot immer der älteste Kauf zuerst (wie beim Finanzamt).')}${fk('alle', 'Alle', offen.length + weg.length, 'Offene und verkaufte Käufe')}</div></div>
+      ${zeitwahlHtml()}
       <div class="zeile"><select id="wpWahl"><option value="">Alle Wertpapiere</option>${wps.map(w => `<option value="${w}" ${w === wpFilter ? 'selected' : ''}>${esc(wpName(w))}</option>`).join('')}</select>
-      <span class="leise klein">${lose.length} offene Käufe · „Zeitraum“-Spalten zeigen den Gewinn von ${datumDE(zr.von)} bis ${datumDE(zr.bis)} (bei späterem Kauf ab Kaufdatum)</span></div>
-      ${postenTabelle('posten', lose, !wpFilter, sum, true)}
+      <span class="leise klein">${lose.length} ${modus === 'offen' ? 'offene' : modus === 'verkauft' ? 'verkaufte' : ''} Käufe · „Zeitraum“-Spalten zeigen den Gewinn von ${datumDE(zr.von)} bis ${datumDE(zr.bis)} (bei späterem Kauf ab Kaufdatum${modus === 'offen' ? '' : ', bei Verkauf bis zum Verkaufstag'})</span></div>
+      ${postenTabelle('posten', lose, !wpFilter, sum, true, modus)}
       <p class="leise klein"><span class="marke-alt">Altbestand</span> Kauf vor 2009 – Kursgewinne sind steuerfrei. „Gesamt“ = Kursgewinn + anteilige Dividenden. „p. a.“ = durchschnittlicher Zuwachs pro Jahr (ab 1 Jahr Haltedauer).</p>`;
     $('#wpWahl').onchange = e => { location.hash = e.target.value ? '#posten/' + e.target.value : '#posten'; };
+    document.querySelectorAll('[data-pfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.postenFilter', b.dataset.pfilter); posten(wpFilter); });
     zeitwahlVerbinden(); tabellenVerbinden();
   }
-  function postenTabelle(name, lose, mitName, sum, fuellen) {
-    const kosten = sum(p => p.kosten), wert = sum(p => p.wert), div = sum(p => p.dividenden), abg = sum(p => p.abgaben || 0), zrg = sum(p => p.zrGewinn);
+  function postenTabelle(name, lose, mitName, sum, fuellen, modus = 'offen') {
+    const kosten = sum(p => p.kosten), wert = sum(p => p.wert), div = sum(p => p.dividenden), abg = sum(p => p.abgaben || 0), zrg = sum(p => p.zrGewinn || 0);
+    const mitV = modus !== 'offen';
     const spalten = [
       { t: 'Kaufdatum', tip: 'Tag des Kaufs.\n„Altbestand“ = vor 2009 gekauft: Kursgewinne sind steuerfrei.', w: r => r.datum, a: r => datumDE(r.datum) + (r.altbestand ? '<span class="marke-alt">Altbestand</span>' : '') },
+      ...(mitV ? [{ id: 'vdatum', t: 'Verkauft am', tip: 'Tag, an dem diese Stücke verkauft wurden. Leer = du besitzt sie noch.', w: r => r.verkaufDatum || '', a: r => r.verkaufDatum ? datumDE(r.verkaufDatum) : '' }] : []),
       ...(mitName ? [{ t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), k: () => 'name' }] : []),
       { t: 'Depot', tip: TIPP.depot, pc: 1, w: r => depotName(r.depot) },
-      { t: 'Stück', tip: 'Stücke aus diesem Kauf, die du heute noch besitzt.', z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
+      { t: 'Stück', tip: mitV ? 'Stücke aus diesem Kauf – bei verkauften: wie viele bei diesem Verkauf abgegeben wurden.' : 'Stücke aus diesem Kauf, die du heute noch besitzt.', z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
       { t: 'Kaufkurs', tip: 'Kurs, zu dem du bei diesem Kauf gekauft hast – ohne Gebühren.', z: 1, w: r => r.kaufkurs, a: r => eur(r.kaufkurs) },
       { id: 'kaufgeb', t: 'Kaufgebühren', tip: 'Gebühren dieses Kaufs (anteilig für die noch vorhandenen Stücke). Sie sind im Kaufwert enthalten.', z: 1, pc: 1, aus: 1, w: r => r.gebuehren || 0, a: r => r.gebuehren > 0.005 ? eur(r.gebuehren) : '' },
-      { id: 'Kosten', t: 'Kaufwert', tip: 'Was du für die noch vorhandenen Stücke dieses Kaufs bezahlt hast, inklusive Kaufgebühren.', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
-      { t: 'Wert', tip: 'Was die Stücke dieses Kaufs heute wert sind.', z: 1, w: r => r.wert, a: r => eur(r.wert) },
+      { id: 'Kosten', t: 'Kaufwert', tip: mitV ? 'Was du für die Stücke dieser Zeile beim Kauf bezahlt hast, inklusive Kaufgebühren.' : 'Was du für die noch vorhandenen Stücke dieses Kaufs bezahlt hast, inklusive Kaufgebühren.', z: 1, pc: 1, w: r => r.kosten, a: r => eur(r.kosten) },
+      { id: 'Wert', t: modus === 'verkauft' ? 'Erlös' : 'Wert', tip: mitV ? 'Offene Käufe: was die Stücke heute wert sind.\nVerkaufte Käufe: was du beim Verkauf dafür bekommen hast (netto, nach Gebühren und Steuern).' : 'Was die Stücke dieses Kaufs heute wert sind.', z: 1, w: r => r.wert, a: r => eur(r.wert) },
       { t: 'Gewinn €', tip: TIPP.gewinnEur, z: 1, w: r => r.gewinn, a: r => eur(r.gewinn, true), k: r => farbe(r.gewinn) },
       { t: 'Gewinn %', tip: TIPP.gewinnProz, z: 1, w: r => r.prozent, a: r => proz(r.prozent), k: r => farbe(r.gewinn) },
       { t: 'Dividenden', tip: 'Ausschüttungen (netto), die auf die Stücke dieses Kaufs entfallen sind.', z: 1, pc: 1, w: r => r.dividenden, a: r => r.dividenden ? eur(r.dividenden) : '' },
       { id: 'abgaben', t: 'Steuern/Gebühren', tip: TIPP.abgaben, z: 1, pc: 1, aus: 1, w: r => r.abgaben || 0, a: r => Math.abs(r.abgaben || 0) > 0.005 ? eur(r.abgaben, true) : '', k: r => farbe(r.abgaben || 0) },
       { t: 'Gesamt %', tip: TIPP.gesamtProz, z: 1, pc: 1, w: r => r.gesamtProzent, a: r => proz(r.gesamtProzent), k: r => farbe(r.gesamt) },
       { t: 'p. a.', tip: 'Wie viel Prozent dieser Kauf im Durchschnitt pro Jahr gebracht hat – Dividenden eingerechnet.\nErst ab 1 Jahr Haltedauer.', z: 1, w: r => r.proJahr, a: r => proz(r.proJahr), k: r => farbe(r.proJahr || 0) },
-      { t: 'Zeitraum €', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum (bei späterem Kauf ab dem Kaufdatum).', z: 1, w: r => r.zrGewinn, a: r => eur(r.zrGewinn, true), k: r => farbe(r.zrGewinn) },
-      { t: 'Zeitraum %', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum in Prozent.', z: 1, pc: 1, w: r => r.zrProzent, a: r => proz(r.zrProzent), k: r => farbe(r.zrGewinn) },
-      { t: 'Haltedauer', tip: 'Wie lange du die Stücke aus diesem Kauf schon hast.', z: 1, pc: 1, w: r => r.jahre, a: r => dauer(r.jahre) }
+      { t: 'Zeitraum €', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum (bei späterem Kauf ab dem Kaufdatum).', z: 1, w: r => r.zrGewinn, a: r => r.zrGewinn == null ? '' : eur(r.zrGewinn, true), k: r => farbe(r.zrGewinn || 0) },
+      { t: 'Zeitraum %', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum in Prozent.', z: 1, pc: 1, w: r => r.zrProzent, a: r => proz(r.zrProzent), k: r => farbe(r.zrGewinn || 0) },
+      { t: 'Haltedauer', tip: mitV ? 'Wie lange du die Stücke aus diesem Kauf hattest (bis zum Verkauf) bzw. schon hast.' : 'Wie lange du die Stücke aus diesem Kauf schon hast.', z: 1, pc: 1, w: r => r.jahre, a: r => dauer(r.jahre) }
     ];
     const fuss = spalten.map(c => {
       switch (c.id || c.t) {
