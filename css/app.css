@@ -132,14 +132,21 @@ td.name { white-space: normal; min-width: 180px; }
   /* Knopfleisten als Aufklappmenü, Depot-Auswahl bündig links */
   .zeitwahl[data-menue] > button { display: none; }
   .zeitwahl[data-menue] > .menue-marke { display: none; }
-  .zeitwahl[data-menue] > select.handy-menue { display: block; margin-left: 0; }
+  .zeitwahl[data-menue] > .handy-menue { display: block; position: relative; }
   .zeitwahl select, .zeitwahl select#depotWahl { margin-left: 0; font-size: 14px; padding: 6px 8px; }
   .zeitwahl { gap: 6px; }
   /* Namen am Handy: etwa 10 Buchstaben, Rest mit „…“ (voller Name per langem Drücken) */
   table.eng td.name .zelle-name { max-width: 10.5ch; }
   table.eng td.name { padding-right: 4px; }
 }
-.zeitwahl select.handy-menue { display: none; }
+.zeitwahl .handy-menue { display: none; }
+.handy-menue .hmenue-knopf { font-size: 14px; padding: 6px 10px; }
+.hmenue-liste { position: absolute; top: calc(100% + 4px); left: 0; z-index: 60; display: flex; flex-direction: column; gap: 3px; min-width: 150px; padding: 6px;
+  background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.6); }
+.hmenue-liste[hidden] { display: none; }
+.hmenue-liste.raster { display: grid; grid-template-columns: repeat(3, 1fr); width: min(300px, calc(100vw - 24px)); }
+.hmenue-liste button { padding: 7px 8px; font-size: 13px; text-align: center; white-space: nowrap; }
+.hmenue-liste button.aktiv { background: var(--akzent2); border-color: var(--akzent); color: #fff; }
 /* Erklärung nach langem Drücken */
 .tipp-blase { position: fixed; z-index: 1000; max-width: min(340px, calc(100vw - 16px)); padding: 10px 12px; background: #2b2b2b; border: 1px solid var(--linie2); border-radius: 8px;
   color: var(--text, #e6e6e6); font-size: 13px; line-height: 1.4; white-space: pre-line; box-shadow: 0 6px 24px #000a; pointer-events: none; }
@@ -275,3 +282,44 @@ table.hm .hm-s { width: 40px; font-weight: 600; }
 table.hm th.hm-s { font-weight: 400; }
 table.hm tbody tr:hover td { filter: brightness(1.2); }
 @media (max-width: 700px) { .dash-vier .dash-liste:has(> table.hm) { overflow-x: auto; } table.hm { min-width: 500px; } }
+
+/* PDF-Import: Knöpfe – links Auswahl, rechts Übernehmen/Abbrechen; am Handy Übernehmen oben, beide Gruppen volle Breite */
+.imp-knoepfe { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 10px; }
+.imp-knoepfe > span { display: flex; gap: 8px; }
+.imp-knoepfe .imp-wahl { order: 1; }
+.imp-knoepfe .imp-los { order: 2; margin-left: auto; }
+@media (max-width: 700px) {
+  .imp-knoepfe .imp-los { order: 0; margin-left: 0; width: 100%; }
+  .imp-knoepfe .imp-wahl { width: 100%; }
+  .imp-knoepfe .imp-los > button, .imp-knoepfe .imp-wahl > button { flex: 1 1 0; }
+  .imp-knoepfe .imp-los > .haupt { flex-grow: 2; }
+}
+
+/* Performance je Anlagekategorie */
+.perf-raster { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 10px; }
+@media (max-width: 1400px) { .perf-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .perf-raster { grid-template-columns: 1fr; } }
+.perf-spalte { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; }
+.perf-spalte h2 { margin: 0 0 4px; }
+.perf-zahlen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.perf-titel { color: var(--leise); font-size: 12px; margin-top: 8px; border-bottom: 1px solid var(--linie); padding-bottom: 3px; }
+.perf-summe { font-size: 22px; font-weight: 600; }
+.perf-dia svg { width: 100%; height: 150px; display: block; }
+.perf-hm { max-height: 330px; overflow: auto; }
+@media (max-width: 700px) { .perf-hm table.hm { min-width: 500px; } }
+
+/* Knopfleisten am PC: Gruppen als zusammenhängende Blöcke, Überschrift davor, Abstand und Trennlinie dazwischen */
+@media (min-width: 701px) {
+  .zeitwahl:not(.mini) { column-gap: 0; row-gap: 6px; }
+  .zeitwahl:not(.mini) > .zw-titel { margin-right: 8px; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+  .zeitwahl:not(.mini) > button { border-radius: 0; margin-left: -1px; position: relative; }
+  .zeitwahl:not(.mini) > button:hover, .zeitwahl:not(.mini) > button.aktiv { z-index: 1; }
+  .zeitwahl:not(.mini) > button:first-child, .zeitwahl:not(.mini) > :not(button) + button { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .zeitwahl:not(.mini) > button:last-child, .zeitwahl:not(.mini) > button:has(+ :not(button)), .zeitwahl:not(.mini) > button:has(+ .zw-extra) { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+  .zeitwahl:not(.mini) > :not(button) + button:last-child, .zeitwahl:not(.mini) > :not(button) + button:has(+ :not(button)) { border-radius: 6px; }
+  .zeitwahl:not(.mini) > button + :not(button):not(.handy-menue) { margin-left: 14px; }
+  .zeitwahl:not(.mini) > button.zw-extra { margin-left: 12px; border-radius: 6px; border-style: dashed; background: transparent; color: var(--leise); }
+  .zeitwahl:not(.mini) > button.zw-extra:hover { color: var(--text); }
+  .zeitwahl:not(.mini) > select { margin-left: 14px; }
+  .zeile > .zeitwahl + .zeitwahl, .zeile > .zeitwahl.ansichten { margin-left: 10px !important; padding-left: 18px; border-left: 1px solid var(--linie2); }
+}
