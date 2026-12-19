@@ -338,3 +338,27 @@ table.hm tbody tr:hover td { filter: brightness(1.2); }
 .zeitwahl.mehrfach button.aus .kat-punkt { opacity: .4; }
 /* Handy-Menü: zugeklappt bleibt zugeklappt, auch als Raster */
 .hmenue-liste[hidden] { display: none !important; }
+
+/* Start: zwei Wege (leer / aus Portfolio Performance) */
+.start-wege { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.start-wege > div { border: 1px solid var(--linie2); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; }
+.start-wege h3 { margin: 0 0 6px; font-size: 15px; }
+.start-wege p { margin: 0 0 12px; font-size: 13px; flex: 1; }
+@media (max-width: 700px) { .start-wege { grid-template-columns: 1fr; } }
+/* Erste Schritte */
+ol.schritte { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 14px; }
+ol.schritte li { display: flex; gap: 12px; align-items: flex-start; }
+ol.schritte .haken { flex: 0 0 22px; height: 22px; border-radius: 50%; border: 1px solid var(--linie2); display: grid; place-items: center; font-size: 13px; color: #fff; }
+ol.schritte li.erledigt .haken { background: var(--akzent2); border-color: var(--akzent2); }
+ol.schritte li.erledigt > div > b { color: var(--leise); }
+a.knopf { display: inline-block; color: var(--text); background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 6px; padding: 6px 10px; text-decoration: none; }
+a.knopf:hover { border-color: var(--akzent); }
+/* Kursdienst-Anleitung */
+ol.anleitung { margin: 8px 0; padding-left: 22px; line-height: 1.6; }
+ol.anleitung li { margin-bottom: 4px; }
+#kdKarte summary { cursor: pointer; color: var(--akzent); }
+/* Wertpapier-Dialog */
+.w-kl-titel { margin: 16px 0 8px; font-size: 14px; color: var(--leise); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+.w-treffer { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; max-height: 200px; overflow: auto; }
+.w-treffer button { text-align: left; font-size: 13px; padding: 4px 8px; }
+#wpFenster { width: min(560px, 96vw); }

@@ -1,0 +1,105 @@
+/*
+ * Kursdienst der Depot-App (Cloudflare Worker).
+ *  Holt Kurse bei Yahoo Finance und gibt sie mit CORS-Freigabe an die Depot-App weiter.
+ *  Kennt keine Stückzahlen oder Beträge – nur Kürzel. Antwortet nur der eigenen App (Herkunft geprüft).
+ *
+ *  GET /kurse?s=XDWD.DE,TL0.DE,BTC-EUR          → aktuelle Kurse
+ *  GET /tag?s=XDWD.DE,TL0.DE                     → Tagesverlauf (5-Minuten-Kurse) des letzten Handelstags
+ *  GET /verlauf?s=XDWD.DE&von=2024-01-01         → Tagesschlusskurse ab Datum (für Lücken im Kursverlauf)
+ *  GET /suche?q=IE00BJ0KDQ92                     → passende Yahoo-Kürzel zu ISIN/Name
+ *
+ *  Zugangsschlüssel (empfohlen): In Cloudflare unter Einstellungen → Variablen und Geheimnisse ein Geheimnis
+ *  „SCHLUESSEL“ anlegen. Dann antwortet der Dienst nur, wenn die App denselben Schlüssel mitschickt
+ *  (Depot-App: Einstellungen → Kursdienst). Ohne SCHLUESSEL ist der Dienst für die Depot-App offen.
+ */
+const ERLAUBT = ['https://misa-wk.github.io', 'http://localhost:8780', 'http://127.0.0.1:8780'];
+const KOPF = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36', 'Accept': 'application/json' };
+
+function antwort(daten, herkunft, status = 200) {
+  return new Response(JSON.stringify(daten), { status, headers: {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': herkunft, 'Vary': 'Origin', 'Cache-Control': 'no-store' } });
+}
+
+async function chart(kuerzel, param) {
+  const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(kuerzel)}?${param}`, { headers: KOPF, cf: { cacheTtl: 60 } });
+  if (!r.ok) throw new Error('Yahoo ' + r.status);
+  const j = await r.json();
+  const e = j.chart && j.chart.result && j.chart.result[0];
+  if (!e) throw new Error((j.chart && j.chart.error && j.chart.error.description) || 'kein Ergebnis');
+  return e;
+}
+
+async function kurs(kuerzel) {
+  try {
+    // ein Monat Tageswerte: füllt Lücken, wenn die App ein paar Tage nicht geöffnet war
+    const e = await chart(kuerzel, 'range=1mo&interval=1d');
+    const m = e.meta;
+    const zeit = m.regularMarketTime ? new Date(m.regularMarketTime * 1000).toISOString() : null;
+    const t = e.timestamp || [], c = e.indicators.quote[0].close || [];
+    const d = [], k = [];
+    t.forEach((s, i) => { if (c[i] != null) { d.push(new Date((s + (m.gmtoffset || 0)) * 1000).toISOString().slice(0, 10)); k.push(c[i]); } });
+    const heute = zeit ? new Date((m.regularMarketTime + (m.gmtoffset || 0)) * 1000).toISOString().slice(0, 10) : null;
+    // Vortag = letzter Schlusskurs vor dem Tag des aktuellen Kurses
+    let vortag = null; for (let i = d.length - 1; i >= 0; i--) if (d[i] < heute) { vortag = k[i]; break; }
+    return { kuerzel, kurs: m.regularMarketPrice, waehrung: m.currency, zeit, tag: heute, vortag, d, k, name: m.shortName || m.longName || '' };
+  } catch (x) { return { kuerzel, fehler: x.message }; }
+}
+
+async function verlauf(kuerzel, von) {
+  const start = Math.floor(Date.parse(von + 'T00:00:00Z') / 1000), ende = Math.floor(Date.now() / 1000);
+  const e = await chart(kuerzel, `period1=${start}&period2=${ende}&interval=1d`);
+  const t = e.timestamp || [], c = (e.indicators.quote[0].close || []);
+  const d = [], k = [];
+  t.forEach((s, i) => { if (c[i] != null) { d.push(new Date((s + (e.meta.gmtoffset || 0)) * 1000).toISOString().slice(0, 10)); k.push(c[i]); } });
+  return { kuerzel, waehrung: e.meta.currency, d, k };
+}
+
+// Tagesverlauf des letzten Handelstags in 5-Minuten-Schritten (für das 1-Tag-Diagramm)
+async function tag(kuerzel) {
+  try {
+    const e = await chart(kuerzel, 'range=1d&interval=5m');
+    const t = e.timestamp || [], c = e.indicators.quote[0].close || [];
+    const z = [], k = [];
+    t.forEach((s, i) => { if (c[i] != null) { z.push(s * 1000); k.push(c[i]); } });
+    return { kuerzel, waehrung: e.meta.currency, vortag: e.meta.chartPreviousClose ?? e.meta.previousClose ?? null, z, k };
+  } catch (x) { return { kuerzel, fehler: x.message }; }
+}
+
+async function suche(q) {
+  const r = await fetch(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=15&newsCount=0`, { headers: KOPF });
+  if (!r.ok) throw new Error('Yahoo ' + r.status);
+  const j = await r.json();
+  return (j.quotes || []).filter(x => x.symbol).map(x => ({ kuerzel: x.symbol, name: x.shortname || x.longname || '', boerse: x.exchDisp || x.exchange || '', art: x.quoteType || '' }));
+}
+
+export default {
+  async fetch(req, env) {
+    const herkunft = req.headers.get('Origin') || '';
+    if (!ERLAUBT.includes(herkunft)) return new Response('Nicht erlaubt', { status: 403 });
+    if (req.method === 'OPTIONS') return new Response(null, { headers: { 'Access-Control-Allow-Origin': herkunft, 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'X-Schluessel', 'Access-Control-Max-Age': '86400', 'Vary': 'Origin' } });
+    const geheim = env && env.SCHLUESSEL;
+    if (geheim && req.headers.get('X-Schluessel') !== geheim) return antwort({ fehler: 'Zugangsschlüssel fehlt oder ist falsch' }, herkunft, 401);
+    const url = new URL(req.url);
+    try {
+      if (url.pathname === '/kurse') {
+        const liste = [...new Set((url.searchParams.get('s') || '').split(',').map(s => s.trim()).filter(Boolean))].slice(0, 150);
+        const erg = [];
+        for (let i = 0; i < liste.length; i += 10) erg.push(...await Promise.all(liste.slice(i, i + 10).map(kurs)));   // höchstens 10 gleichzeitig
+        return antwort({ zeit: new Date().toISOString(), kurse: erg }, herkunft);
+      }
+      if (url.pathname === '/tag') {
+        const liste = [...new Set((url.searchParams.get('s') || '').split(',').map(s => s.trim()).filter(Boolean))].slice(0, 150);
+        const erg = [];
+        for (let i = 0; i < liste.length; i += 10) erg.push(...await Promise.all(liste.slice(i, i + 10).map(tag)));
+        return antwort({ zeit: new Date().toISOString(), kurse: erg }, herkunft);
+      }
+      if (url.pathname === '/verlauf') {
+        const von = url.searchParams.get('von') || '2000-01-01';
+        return antwort(await verlauf(url.searchParams.get('s') || '', von), herkunft);
+      }
+      if (url.pathname === '/suche') return antwort({ treffer: await suche(url.searchParams.get('q') || '') }, herkunft);
+      return antwort({ dienst: 'Kursdienst Depot-App', wege: ['/kurse', '/tag', '/verlauf', '/suche'] }, herkunft);
+    } catch (x) { return antwort({ fehler: x.message }, herkunft, 502); }
+  }
+};

@@ -32,6 +32,11 @@
     const m = $('#meldung'); m.textContent = text; m.classList.add('sichtbar');
     clearTimeout(meldung.t); meldung.t = setTimeout(() => m.classList.remove('sichtbar'), 3500);
   }
+  function fehlerZeigen(e) {
+    console.error(e);
+    alert(e.name === 'KonfliktFehler' ? 'Ein anderes Gerät hat inzwischen gespeichert. Die App lädt den neuen Stand – bitte danach noch einmal.' : e.message);
+    if (e.name === 'KonfliktFehler') start();
+  }
 
   // ---------- Zeitraum ----------
   const ZEITEN = [['1t', '1 T'], ['lw', 'Lfd. Woche'], ['vw', 'Letzte Woche'], ['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
@@ -653,7 +658,21 @@
   }
 
   // ---------- Übersicht (Dashboard) ----------
+  function ersteSchritte() {
+    const d = Z.daten, kd = !!window.KURSDIENST, schritt = (fertig, text, knopf) => `<li class="${fertig ? 'erledigt' : ''}"><span class="haken">${fertig ? '✓' : ''}</span><div>${text}${knopf ? '<div style="margin-top:6px">' + knopf + '</div>' : ''}</div></li>`;
+    inhalt().innerHTML = `<h1>Willkommen, ${esc(Z.profil.name)}</h1>
+      <div class="karte"><p style="margin-top:0">So füllst du deinen neuen Datenbestand:</p><ol class="schritte">
+        ${schritt(kd, '<b>Kursdienst einrichten</b> – damit die App aktuelle Kurse holen kann.', '<a class="knopf" href="#einstellungen">Einstellungen → Kursdienst</a>')}
+        ${schritt(d.depots.length, '<b>Depot anlegen</b> – z. B. „Trade Republic“. Beim PDF-Import entsteht es auf Wunsch auch automatisch.', '<button id="esDepot">＋ Depot anlegen …</button>')}
+        ${schritt(d.buchungen.length, '<b>Käufe erfassen</b> – die PDFs deiner Bank einlesen oder von Hand buchen. Neue Wertpapiere legst du dabei gleich mit an.', '<button class="haupt" id="esPdf">PDF importieren …</button> <button id="esBuchung">＋ Buchung von Hand</button>')}
+        ${schritt(false, '<b>Wertpapiere einordnen</b> – beim Wertpapier über „✎ Bearbeiten“ die Kategorie wählen (Aktien, ETF …). Daraus entstehen Allokation und die Performance je Kategorie.')}
+      </ol></div>`;
+    $('#esDepot').onclick = async () => { if (await depotAnlegen()) zeigen(); };
+    $('#esPdf').onclick = () => pdfWahl.click();
+    $('#esBuchung').onclick = () => buchungNeu();
+  }
   function uebersicht() {
+    if (!Z.daten.buchungen.some(b => b.wp)) { ersteSchritte(); return; }
     const zr = zeitraum(), df = depotFilter();
     const e = R.zeitraum(Z.daten, zr.von, zr.bis, df);
     const lose = e.posten, best = R.bestaende(lose), wert = e.wertBis;
@@ -810,7 +829,7 @@
     const fw = (k, t, tip) => `<button data-bfilter="${k}" class="${filter === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${k === 'offen' ? offen.length : k === 'zu' ? zu.size : offen.length + zu.size}</span></button>`;
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Wertpapiere</h1><span class="leise zw-info">am ${datumDE(Z.stichtag)}</span>
       <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Bestand</span>${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div>
-      <div id="ansichtLeiste"></div></div>
+      <div id="ansichtLeiste"></div><button id="wpNeu" style="margin-left:auto" title="Neues Wertpapier mit ISIN, Kürzel und Klassifizierung anlegen">＋ Wertpapier</button></div>
       ${zeitwahlHtml()}
       ${tabelle('best', [
         { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs && !r.geschlossen ? '<span class="marke-leise">ohne Kurs</span>' : '') + (r.geschlossen ? '<span class="marke-leise" title="Letzte Buchung: ' + datumDE(r.letzter) + '">geschlossen</span>' : ''), k: r => r.geschlossen ? 'name leise' : 'name' },
@@ -849,6 +868,7 @@
           { a: proz(zrKzSumme.izf), k: farbe(zrKzSumme.izf || 0) }, { a: proz(zrKzSumme.ttwror), k: farbe(zrKzSumme.ttwror || 0) }] })}
       <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Die Spalten „… im Zeitraum“ richten sich nach den Zeitraum-Knöpfen oben; die übrigen gelten seit dem Kauf. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
     document.getElementById('ansichtLeiste').outerHTML = ansichtenHtml('best');   // erst nach der Tabelle: braucht deren Spaltenliste
+    $('#wpNeu').onclick = () => wpDialog(null, wp => { location.hash = '#wp/' + wp.id; });
     ansichtenVerbinden();
     document.querySelectorAll('[data-bfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.bestFilter', b.dataset.bfilter); bestaende(); });
     zeitwahlVerbinden(); tabellenVerbinden();
@@ -1019,19 +1039,130 @@
       <h2>Buchungen</h2>
       ${buchungenTabelle('wpBuch', buchungen, false)}`;
     if (lose.length) verkaufVorschauVerbinden(id, alle);
-    $('#wpName').onclick = async () => {
-      const n = prompt('Name des Wertpapiers (leer lassen = ursprünglicher Name):', w.name);
-      if (n === null) return;
-      const neu = n.trim() || w.nameOriginal || w.name;
-      if (neu === w.name) return;
-      const alt = w.name;
-      if (!w.nameOriginal) w.nameOriginal = alt;
-      w.name = neu;
-      if (w.name === w.nameOriginal) delete w.nameOriginal;
-      try { await Ablage.speichern(Z.profil, Z.daten); meldung(`„${alt}“ heißt jetzt „${neu}“.`); zeigen(); }
-      catch (e) { w.name = alt; fehlerZeigen(e); }
-    };
+    $('#wpName').onclick = () => wpDialog(w, () => zeigen());
     zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
+  }
+
+  // ---------- Wertpapier anlegen / bearbeiten, mit Klassifizierung (wie in Portfolio Performance) ----------
+  const KL_FARBEN = ['#4e79a7', '#59a14f', '#f28e2b', '#e15759', '#76b7b2', '#edc948', '#b07aa1', '#ff9da7', '#9c755f', '#bab0ac'];
+  const neueId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+  /** Neue Klassifizierung; „Anlagekategorien“ bekommt gleich die üblichen Kategorien */
+  function klassifizierungNeu(name) {
+    const wurzel = { id: neueId(), eltern: null, name, farbe: '', rang: 0, zuordnungen: [] };
+    const t = { id: neueId(), name, klassen: [wurzel] };
+    if (/anlage/i.test(name)) ['Aktien', 'ETF', 'Fonds', 'Anleihen', 'Edelmetalle', 'Kryptowährungen']
+      .forEach((n, i) => t.klassen.push({ id: neueId(), eltern: wurzel.id, name: n, farbe: KL_FARBEN[i], rang: i, zuordnungen: [] }));
+    return t;
+  }
+  /** Klassen einer Klassifizierung in Baumreihenfolge (ohne die Wurzel) */
+  function klassenListe(t) {
+    const kn = new Map(t.klassen.map(k => [k.id, k])), wurzel = t.klassen.find(k => !k.eltern || !kn.has(k.eltern)), liste = [];
+    const ab = (id, tiefe) => t.klassen.filter(k => k.eltern === id).sort((a, b) => (a.rang || 0) - (b.rang || 0)).forEach(k => { liste.push({ k, tiefe }); ab(k.id, tiefe + 1); });
+    if (wurzel) ab(wurzel.id, 0);
+    return { wurzel, liste };
+  }
+  /** Klasse mit dem größten Anteil eines Wertpapiers; geteilt = auf mehrere Klassen verteilt */
+  function klasseVon(t, wpId) {
+    let klasse = null, g = -1, n = 0;
+    t.klassen.forEach(k => (k.zuordnungen || []).forEach(z => { if (z.wp === wpId) { n++; const x = z.gewicht == null ? 1 : z.gewicht; if (x > g) { g = x; klasse = k; } } }));
+    return { klasse, geteilt: n > 1 };
+  }
+  /** Neues Depot (Name abfragen), gespeichert; Ergebnis: das Depot oder null */
+  async function depotAnlegen() {
+    const n = prompt('Name des neuen Depots (z. B. „Trade Republic“):');
+    if (!n || !n.trim()) return null;
+    const dep = { id: neueId(), name: n.trim(), notiz: '', inaktiv: false };
+    const d = { ...Z.daten, depots: [...Z.daten.depots, dep] };
+    try { await Ablage.speichern(Z.profil, d); datenSetzen(d); meldung(`Depot „${dep.name}“ angelegt.`); return dep; }
+    catch (e) { fehlerZeigen(e); return null; }
+  }
+  /** Dialog für ein Wertpapier: w = null → neues Wertpapier. fertig(wp) nach dem Speichern */
+  function wpDialog(w, fertig) {
+    const alt = document.getElementById('wpFenster'); if (alt) alt.remove();
+    const istNeu = !w;
+    const kls = JSON.parse(JSON.stringify(Z.daten.klassifizierungen || []));   // Arbeitskopie – erst beim Speichern übernommen
+    const vorher = new Map(kls.map(t => [t.id, klasseVon(t, w ? w.id : '')]));
+    const wahl = new Map(kls.map(t => [t.id, (vorher.get(t.id).klasse || {}).id || '']));
+    const f = document.createElement('dialog'); f.id = 'wpFenster'; f.className = 'fenster';
+    f.innerHTML = `<form method="dialog">
+      <div class="fkopf"><h2>${istNeu ? 'Neues Wertpapier' : 'Wertpapier bearbeiten'}</h2></div>
+      <div class="maske">
+        <label for="wName">Name</label><div><input id="wName" name="name" required value="${esc(w ? w.name : '')}" style="width:100%">${w && w.nameOriginal ? `<div class="leise klein">Ursprünglich: ${esc(w.nameOriginal)}</div>` : ''}</div>
+        <label for="wIsin">ISIN</label><div class="reihe"><input id="wIsin" name="isin" value="${esc(w ? w.isin : '')}" maxlength="12" style="text-transform:uppercase;width:150px">
+          <label for="wWkn" class="leise" style="margin-left:8px">WKN</label><input id="wWkn" name="wkn" value="${esc(w ? w.wkn : '')}" maxlength="6" style="text-transform:uppercase;width:90px"></div>
+        <label for="wYahoo">Kürzel für Kurse</label><div><div class="reihe"><input id="wYahoo" name="yahoo" value="${esc(w ? w.yahoo || '' : '')}" placeholder="${esc(w ? Kurse.kandidaten(w)[0] || 'automatisch' : 'automatisch')}" style="width:150px">
+          ${Kurse.eingerichtet() ? '<button type="button" id="wSuchen">Suchen</button>' : ''}</div><div id="wTreffer" class="w-treffer"></div>
+          <div class="leise klein">Yahoo-Kürzel, z. B. EUNL.DE. Leer = die App sucht selbst über ISIN/Ticker.</div></div>
+        <label for="wWae">Währung</label><div><input id="wWae" name="waehrung" value="${esc(w ? w.waehrung || 'EUR' : 'EUR')}" maxlength="3" style="text-transform:uppercase;width:70px"></div>
+      </div>
+      <h3 class="w-kl-titel">Klassifizierung</h3>
+      <div class="maske" id="wKl"></div>
+      <p class="fehler minus" hidden></p>
+      <div class="zeile knoepfe"><span style="flex:1"></span><button value="abbruch" formnovalidate>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
+    </form>`;
+    document.body.appendChild(f);
+    const form = f.querySelector('form'), fehler = f.querySelector('.fehler');
+    const klZeigen = () => {
+      $('#wKl').innerHTML = kls.map(t => { const { liste } = klassenListe(t), v = vorher.get(t.id) || {};
+        return `<label>${esc(t.name)}</label><div><select data-tx="${t.id}"><option value="">– keine –</option>${liste.map(({ k, tiefe }) => `<option value="${k.id}" ${wahl.get(t.id) === k.id ? 'selected' : ''}>${'\u00a0\u00a0\u00a0'.repeat(tiefe)}${esc(k.name)}</option>`).join('')}<option value="+neu">＋ Neue Kategorie …</option></select>
+          ${v.geteilt ? '<div class="leise klein">Ist auf mehrere Kategorien aufgeteilt. Wählst du eine andere, kommt das Wertpapier ganz dorthin.</div>' : ''}</div>`; }).join('')
+        + `<span></span><div><button type="button" id="txNeu">＋ Klassifizierung anlegen …</button>${kls.length ? '' : '<div class="leise klein">Zum Beispiel „Anlagekategorien“ (Aktien, ETF, Edelmetalle …) oder „Regionen“.</div>'}</div>`;
+      f.querySelectorAll('[data-tx]').forEach(s => s.onchange = () => {
+        const t = kls.find(x => x.id === s.dataset.tx);
+        if (s.value !== '+neu') { wahl.set(t.id, s.value); return; }
+        const n = prompt(`Name der neuen Kategorie in „${t.name}“:`);
+        if (n && n.trim()) {
+          const { wurzel, liste } = klassenListe(t);
+          const k = { id: neueId(), eltern: wurzel.id, name: n.trim(), farbe: KL_FARBEN[liste.length % KL_FARBEN.length], rang: liste.length, zuordnungen: [] };
+          t.klassen.push(k); wahl.set(t.id, k.id);
+        }
+        klZeigen();
+      });
+      $('#txNeu').onclick = () => {
+        const n = prompt('Name der neuen Klassifizierung:', kls.some(t => /anlage/i.test(t.name)) ? '' : 'Anlagekategorien');
+        if (!n || !n.trim()) return;
+        const t = klassifizierungNeu(n.trim()); kls.push(t); vorher.set(t.id, { klasse: null }); wahl.set(t.id, ''); klZeigen();
+      };
+    };
+    klZeigen();
+    if ($('#wSuchen')) $('#wSuchen').onclick = async () => {
+      const q = form.elements.isin.value.trim() || form.elements.name.value.trim(), ziel = $('#wTreffer');
+      if (!q) { ziel.textContent = 'Erst ISIN oder Name eingeben.'; return; }
+      ziel.textContent = 'Suche …';
+      try {
+        const t = await Kurse.suchen(q);
+        ziel.innerHTML = t.length ? t.slice(0, 8).map((x, i) => `<button type="button" data-tr="${i}" title="${esc(x.boerse)}">${esc(x.kuerzel)} <span class="leise">${esc(x.name)} · ${esc(x.boerse)}</span></button>`).join('') : 'Nichts gefunden.';
+        ziel.querySelectorAll('[data-tr]').forEach(b => b.onclick = () => { const x = t[+b.dataset.tr]; form.elements.yahoo.value = x.kuerzel; if (!form.elements.name.value.trim()) form.elements.name.value = x.name; ziel.innerHTML = ''; });
+      } catch (e) { ziel.textContent = e.message; }
+    };
+    f.addEventListener('close', () => setTimeout(() => f.remove(), 0));
+    form.onsubmit = async e => {
+      if (e.submitter && e.submitter.value !== 'ok') return;
+      e.preventDefault();
+      const el = n => form.elements[n].value.trim();
+      const name = el('name'), isin = el('isin').toUpperCase();
+      if (!name) { fehler.textContent = 'Bitte einen Namen eingeben.'; fehler.hidden = false; return; }
+      if (isin && !/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin)) { fehler.textContent = 'Die ISIN hat 12 Zeichen, z. B. IE00B4L5Y983.'; fehler.hidden = false; return; }
+      const doppelt = isin && Z.daten.wertpapiere.find(x => x.isin === isin && (!w || x.id !== w.id));
+      if (doppelt) { fehler.textContent = `Diese ISIN gibt es schon: „${doppelt.name}“.`; fehler.hidden = false; return; }
+      const wp = w ? { ...w } : { id: neueId(), name, isin: '', wkn: '', ticker: '', waehrung: 'EUR', notiz: '', inaktiv: false, ereignisse: [] };
+      if (w && name !== w.name) { if (!w.nameOriginal) wp.nameOriginal = w.name; if (name === wp.nameOriginal) delete wp.nameOriginal; }
+      Object.assign(wp, { name, isin, wkn: el('wkn').toUpperCase(), waehrung: (el('waehrung') || 'EUR').toUpperCase() });
+      const y = el('yahoo').toUpperCase(); if (y) wp.yahoo = y; else delete wp.yahoo;
+      // Klassifizierung: nur geänderte Zuordnungen anfassen (Aufteilungen aus Portfolio Performance bleiben sonst erhalten)
+      for (const t of kls) {
+        const neuK = wahl.get(t.id) || '', altK = ((vorher.get(t.id) || {}).klasse || {}).id || '';
+        if (neuK === altK) continue;
+        t.klassen.forEach(k => { k.zuordnungen = (k.zuordnungen || []).filter(z => z.wp !== wp.id); });
+        if (neuK) t.klassen.find(k => k.id === neuK).zuordnungen.push({ wp: wp.id, gewicht: 1 });
+      }
+      const d = { ...Z.daten, klassifizierungen: kls, wertpapiere: w ? Z.daten.wertpapiere.map(x => x === w ? wp : x) : [...Z.daten.wertpapiere, wp] };
+      form.querySelector('[value="ok"]').disabled = true;
+      try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung(istNeu ? `„${wp.name}“ angelegt.` : `„${wp.name}“ gespeichert.`); if (fertig) fertig(wp); }
+      catch (err) { form.querySelector('[value="ok"]').disabled = false; fehlerZeigen(err); }
+    };
+    f.showModal();
+    if (istNeu) form.elements.name.focus();
   }
 
   function verkaufVorschauHtml(depots) {
@@ -1106,12 +1237,19 @@
   const zahlLesen = s => { s = String(s || '').replace(/\s|€/g, ''); if (!s) return 0; if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); const n = Number(s); return Number.isFinite(n) ? n : NaN; };
   const zahlZeigen = n => n ? String(+n.toFixed(6)).replace('.', ',') : '';
   const geldZeigen = (n, null0) => n || null0 ? (n || 0).toFixed(2).replace('.', ',') : '';
-  function buchungBearbeiten(b) {
+  /** Neue Buchung von Hand */
+  function buchungNeu() {
+    const deps = Z.daten.depots.filter(d => !d.inaktiv);
+    buchungBearbeiten({ id: neueId(), art: 'kauf', datum: new Date().toISOString().slice(0, 10), zeit: '00:00', betrag: 0, gebuehren: 0, steuern: 0, waehrung: 'EUR',
+      depot: Z.depot || (deps.length === 1 ? deps[0].id : undefined), quelle: 'von Hand' }, true);
+  }
+  function buchungBearbeiten(b, istNeu = false) {
     const alt = document.getElementById('bearbFenster'); if (alt) alt.remove();
     const opt = (liste, wert, leer) => (leer ? `<option value="">${leer}</option>` : '') + liste.map(([v, t]) => `<option value="${esc(v)}" ${v === wert ? 'selected' : ''}>${esc(t)}</option>`).join('');
     const wps = Z.daten.wertpapiere.filter(w => !w.inaktiv || w.id === b.wp).map(w => [w.id, w.name + (w.isin ? ' (' + w.isin + ')' : '')]).sort((a, c) => a[1].localeCompare(c[1], 'de'));
     const deps = Z.daten.depots.filter(d => !d.inaktiv || d.id === b.depot).map(d => [d.id, d.name]);
-    const arten = Object.entries(ARTNAME).filter(([k]) => b.wp ? ['kauf', 'verkauf', 'einlieferung', 'auslieferung', 'dividende', 'umbuchung'].includes(k) : true);
+    wps.push(['+wp', '＋ Neues Wertpapier …']); deps.push(['+dep', '＋ Neues Depot …']);
+    const arten = Object.entries(ARTNAME).filter(([k]) => b.wp || istNeu ? ['kauf', 'verkauf', 'einlieferung', 'auslieferung', 'dividende', 'umbuchung'].includes(k) : true);
     // Aufbau wie in Portfolio Performance: Stück × Kurs = Kurswert, + Gebühren, + Steuern = Belastung (bzw. − … = Gutschrift)
     const mitWp = !!(b.wp || !b.konto);
     const plus = a => a === 'kauf' || a === 'einlieferung';   // Kosten kommen dazu; sonst gehen sie ab
@@ -1135,7 +1273,7 @@
         <label for="bNotiz">Notiz</label><div><textarea id="bNotiz" name="notiz" rows="3">${esc(b.notiz || '')}</textarea></div>
       </div>
       <p class="fehler minus" hidden></p>
-      <div class="zeile knoepfe"><button type="button" class="rot" data-x="weg">Löschen</button><span style="flex:1"></span>
+      <div class="zeile knoepfe">${istNeu ? '' : '<button type="button" class="rot" data-x="weg">Löschen</button>'}<span style="flex:1"></span>
         <button value="abbruch" formnovalidate>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
     </form>`;
     document.body.appendChild(f);
@@ -1164,7 +1302,19 @@
       const kt = f.querySelector('#bKwText'); if (kt) kt.textContent = a === 'dividende' ? 'Bruttobetrag' : 'Kurswert';
       summe();
     };
-    f.querySelector('[data-x="weg"]').onclick = () => { f.close(); buchungLoeschen(b); };
+    if (!istNeu) f.querySelector('[data-x="weg"]').onclick = () => { f.close(); buchungLoeschen(b); };
+    // „＋ Neues Wertpapier …“ / „＋ Neues Depot …“ direkt aus der Auswahl
+    const auswahlNeu = (sel, plus, anlegen) => { if (!sel) return; let vorher = sel.value;
+      sel.onchange = async () => {
+        if (sel.value !== plus) { vorher = sel.value; return; }
+        sel.value = vorher;
+        const x = await anlegen(); if (!x) return;
+        const o = document.createElement('option'); o.value = x.id; o.textContent = x.name + (x.isin ? ' (' + x.isin + ')' : '');
+        sel.insertBefore(o, sel.querySelector(`option[value="${plus}"]`)); sel.value = vorher = x.id;
+      }; };
+    auswahlNeu(el('wp'), '+wp', () => new Promise(ok => { let fertig = false; wpDialog(null, wp => { fertig = true; ok(wp); });
+      const wf = document.getElementById('wpFenster'); if (wf) wf.addEventListener('close', () => setTimeout(() => { if (!fertig) ok(null); }, 0)); }));
+    auswahlNeu(el('depot'), '+dep', depotAnlegen);
     f.addEventListener('close', () => setTimeout(() => f.remove(), 0));
     form.onsubmit = async e => {
       if (e.submitter && e.submitter.value !== 'ok') return;
@@ -1183,7 +1333,8 @@
       if (['kauf', 'verkauf', 'einlieferung', 'auslieferung'].includes(neu.art) && (!neu.wp || !neu.stueck || !neu.depot)) {
         fehler.textContent = 'Für ' + ARTNAME[neu.art] + ' braucht es Wertpapier, Stück und Depot.'; fehler.hidden = false; return;
       }
-      const d = { ...Z.daten, buchungen: Z.daten.buchungen.map(x => x === b ? neu : x) };
+      if (neu.wp && neu.wp.startsWith('+') || neu.depot && neu.depot.startsWith('+')) { fehler.textContent = 'Bitte Wertpapier und Depot auswählen.'; fehler.hidden = false; return; }
+      const d = { ...Z.daten, buchungen: istNeu ? [...Z.daten.buchungen, neu] : Z.daten.buchungen.map(x => x === b ? neu : x) };
       d.buchungen.sort((a, c) => (a.datum + a.zeit).localeCompare(c.datum + c.zeit));
       form.querySelector('[value="ok"]').disabled = true;
       try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung('Buchung gespeichert: ' + buchungText(neu)); zeigen(); }
@@ -1224,10 +1375,12 @@
     const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span>
-        ${downloadsMoeglich() ? `<button id="dlKnopf" style="margin-left:auto" title="Öffnet deinen Ordner für Handy-PDFs (z. B. Downloads › Mobile Devices). Ausgewählte Bank-PDFs werden gebucht, umbenannt im OneDrive abgelegt und dort gelöscht. Rechtsklick: anderen Ordner festlegen.">PDFs aus Downloads …</button>` : ''}
-        <button id="pdfKnopf" class="haupt" style="${downloadsMoeglich() ? '' : 'margin-left:auto'}">PDF importieren …</button></div>
+        <button id="buchNeu" style="margin-left:auto" title="Kauf, Verkauf, Dividende … von Hand erfassen">＋ Buchung</button>
+        ${downloadsMoeglich() ? `<button id="dlKnopf" title="Öffnet deinen Ordner für Handy-PDFs (z. B. Downloads › Mobile Devices). Ausgewählte Bank-PDFs werden gebucht, umbenannt im OneDrive abgelegt und dort gelöscht. Rechtsklick: anderen Ordner festlegen.">PDFs aus Downloads …</button>` : ''}
+        <button id="pdfKnopf" class="haupt">PDF importieren …</button></div>
       ${buchungenTabelle('buch', liste, true, true, true)}`;
     $('#artWahl').onchange = e => { buchungen.art = e.target.value; zeigen(); };
+    $('#buchNeu').onclick = () => buchungNeu();
     $('#pdfKnopf').onclick = () => pdfWahl.click();
     const dk = $('#dlKnopf');
     if (dk) { dk.onclick = () => downloadsEinlesen(false).catch(fehlerZeigen); dk.oncontextmenu = e => { e.preventDefault(); downloadsEinlesen(true).catch(fehlerZeigen); }; }
@@ -1518,9 +1671,14 @@
     const tx = Z.daten.klassifizierungen || [];
     if (!tx.length) {
       inhalt().innerHTML = `<h1>Klassifizierung</h1><div class="karte"><p style="margin-top:0">Noch keine Klassifizierungen vorhanden.</p>
-        <p class="leise">Übernimm sie aus deiner Portfolio-Performance-Datei (Regionen, Anlagekategorien, Asset Allocation, Branchen). Es werden nur die Klassifizierungen übernommen – deine Buchungen bleiben, wie sie sind.</p>
-        <button class="haupt" id="klUeb">.portfolio-Datei wählen …</button></div>`;
+        <p class="leise">Lege eine an (z. B. „Anlagekategorien“ mit Aktien, ETF, Edelmetalle …) und ordne die Wertpapiere beim Wertpapier über „✎ Bearbeiten“ zu. Oder übernimm sie aus einer Portfolio-Performance-Datei – deine Buchungen bleiben dabei, wie sie sind.</p>
+        <div class="zeile"><button class="haupt" id="klNeu">＋ Klassifizierung anlegen …</button><button id="klUeb">Aus .portfolio-Datei übernehmen …</button></div></div>`;
       $('#klUeb').onclick = () => dateiWaehlen(async b => { await klassenUebernehmen(b); klassen(); });
+      $('#klNeu').onclick = async () => {
+        const n = prompt('Name der Klassifizierung:', 'Anlagekategorien'); if (!n || !n.trim()) return;
+        const d = { ...Z.daten, klassifizierungen: [klassifizierungNeu(n.trim())] };
+        try { await Ablage.speichern(Z.profil, d); datenSetzen(d); meldung(`„${n.trim()}“ angelegt.`); klassen(); } catch (e) { fehlerZeigen(e); }
+      };
       return;
     }
     const nr = Math.max(0, Math.min(tx.length - 1, parseInt(arg, 10) || 0)), t = tx[nr];
@@ -1584,11 +1742,30 @@
       <h2>Aktueller Datenbestand: ${esc(Z.profil.name)}</h2>
       <div class="karte">
         <p style="margin-top:0">Gespeichert: <b>${Ablage.ortText(Z.profil)}</b>${Z.offline ? ' <span class="marke-leise">gerade offline – Stand der letzten Verbindung</span>' : ''}</p>
-        <p>Übernommen aus <b>${esc(h.art || '–')}</b>${h.datei ? ', Datei „' + esc(h.datei) + '“' : ''}${h.uebernommen ? ' am ' + new Date(h.uebernommen).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) + ' Uhr' : ''}.</p>
+        <p>${h.art === 'Neu angelegt' ? '<b>Neu angelegt</b>' : `Übernommen aus <b>${esc(h.art || '–')}</b>`}${h.datei ? ', Datei „' + esc(h.datei) + '“' : ''}${h.uebernommen ? ' am ' + new Date(h.uebernommen).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) + ' Uhr' : ''}.</p>
         <p class="leise">${Z.daten.wertpapiere.length} Wertpapiere · ${Z.daten.buchungen.length} Buchungen · ${Z.daten.depots.length} Depots · Kurse bis ${datumDE(Z.stichtag)}</p>
-        <button id="neuUebernehmen">Erneut aus Portfolio Performance übernehmen …</button>
+        ${h.art === 'Portfolio Performance' ? '<button id="neuUebernehmen">Erneut aus Portfolio Performance übernehmen …</button>' : ''}
         ${kontoB.length ? `<button id="kontoWeg" title="Ein- und Auszahlungen auf Konten (z. B. die Entnahme nach jeder Dividende aus Portfolio Performance). Die App rechnet nicht mit Konten – diese Buchungen haben keinen Einfluss auf Gewinn, IZF oder TTWROR.">Kontobuchungen entfernen (${kontoB.length}) …</button>` : ''}
-        <p class="leise klein">Solange Portfolio Performance noch parallel läuft: Dort Kurse aktualisieren und speichern, dann hier die .portfolio-Datei erneut übernehmen (am PC: OneDrive\\Dokumente\\Meine Finanzen\\Portfolio Performance).</p>
+        ${h.art === 'Portfolio Performance' ? '<p class="leise klein">Solange Portfolio Performance noch parallel läuft: Dort Kurse aktualisieren und speichern, dann hier die .portfolio-Datei erneut übernehmen.</p>' : ''}
+      </div>
+      <h2>Kursdienst</h2>
+      <div class="karte" id="kdKarte">
+        <p class="leise" style="margin-top:0">Die Kurse holt die App über einen eigenen kleinen Dienst bei Cloudflare (kostenlos). Er kennt nur Kürzel wie „EUNL.DE“, keine Stückzahlen oder Beträge. Adresse und Zugangsschlüssel gelten für diesen Datenbestand.</p>
+        <div class="maske">
+          <label for="kdAdresse">Adresse</label><div><input id="kdAdresse" type="url" value="${esc(window.KURSDIENST || '')}" placeholder="https://kursdienst.DEIN-NAME.workers.dev" style="width:100%;max-width:420px"></div>
+          <label for="kdSchluessel">Zugangsschlüssel</label><div><input id="kdSchluessel" type="password" value="${esc(window.KURSDIENST_SCHLUESSEL || '')}" placeholder="leer = Dienst ohne Schlüssel" autocomplete="off" style="width:100%;max-width:260px"> <button type="button" id="kdZeigen" class="klein" title="Schlüssel sichtbar machen">👁</button></div>
+          <span></span><div class="zeile" style="margin:4px 0 0"><button class="haupt" id="kdSpeichern">Speichern und prüfen</button><span id="kdErgebnis" class="leise"></span></div>
+        </div>
+        <details style="margin-top:12px"><summary>So richtest du deinen eigenen Kursdienst ein (einmalig, ca. 10 Minuten)</summary>
+          <ol class="anleitung">
+            <li>Kostenloses Konto bei <b>Cloudflare</b> anlegen: <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">dash.cloudflare.com/sign-up</a>.</li>
+            <li>Links <b>Workers &amp; Pages</b> → <b>Erstellen</b> → <b>Worker</b> (mit „Hello World“ beginnen) → Name z. B. <b>kursdienst</b> → <b>Bereitstellen</b>.</li>
+            <li><b>Code bearbeiten</b>, den vorhandenen Code ganz löschen und unseren einfügen: <button type="button" id="kdCode">Programmcode kopieren</button> → <b>Bereitstellen</b>.</li>
+            <li>Beim Worker <b>Einstellungen</b> → <b>Variablen und Geheimnisse</b> → <b>Hinzufügen</b>: Typ <b>Geheimnis</b>, Name <b>SCHLUESSEL</b>, Wert: ein selbst ausgedachtes langes Passwort → <b>Bereitstellen</b>.</li>
+            <li>Oben die Adresse des Workers (steht bei Cloudflare, z. B. <i>https://kursdienst.dein-name.workers.dev</i>) und dasselbe Passwort als Zugangsschlüssel eintragen → <b>Speichern und prüfen</b>.</li>
+          </ol>
+          <p class="leise klein">Der Schlüssel liegt nur in deinen Depotdaten (OneDrive bzw. dieser Browser), nicht in der App. Ohne Schlüssel könnte jeder, der die Adresse kennt, über deinen Dienst Kurse abfragen.</p>
+        </details>
       </div>
       <h2>Kursquellen</h2>
       ${Kurse.eingerichtet() ? `<p class="leise klein">Kürzel bei Yahoo Finance je Wertpapier. Leer = die App sucht selbst (Ticker, ISIN) und merkt sich das erste, das einen Kurs liefert. Gold/Silber/Platin: Feinunze in US-Dollar (GC=F, SI=F, PL=F), umgerechnet in Euro.</p>
@@ -1602,7 +1779,8 @@
       ${tabelle('dep', [
         { t: 'Depot', w: r => r.name, a: r => esc(r.name) + (r.inaktiv ? '<span class="marke-leise">inaktiv</span>' : '') },
         { t: 'Buchungen', z: 1, w: r => Z.daten.buchungen.filter(b => b.depot === r.id || b.gegendepot === r.id).length }
-      ], Z.daten.depots, { sort: { i: 0, auf: true } })}`;
+      ], Z.daten.depots, { sort: { i: 0, auf: true } })}
+      <div class="zeile" style="margin-top:10px"><button id="depNeu">＋ Depot anlegen …</button></div>`;
     const fehlerZeigen = e => { console.error(e); alert(e.name === 'KonfliktFehler' ? 'Ein anderes Gerät hat inzwischen gespeichert. Die App lädt den neuen Stand – bitte danach noch einmal.' : e.message); if (e.name === 'KonfliktFehler') start(); };
     document.querySelectorAll('[data-umbenennen]').forEach(b => b.onclick = async () => {
       const p = profile.find(x => x.id === b.dataset.umbenennen), n = prompt('Neuer Name:', p.name);
@@ -1636,6 +1814,23 @@
       try { await Ablage.speichern(Z.profil, Z.daten); meldung('Kürzel für „' + w.name + '“ gespeichert.'); } catch (e) { fehlerZeigen(e); }
     });
     $('#neuBestand').onclick = () => startseite(true);
+    $('#kdZeigen').onclick = () => { const s = $('#kdSchluessel'); s.type = s.type === 'password' ? 'text' : 'password'; };
+    $('#kdCode').onclick = async () => {
+      try { const t = await (await fetch('kursdienst/worker.js', { cache: 'no-store' })).text(); await navigator.clipboard.writeText(t); meldung('Programmcode kopiert – jetzt bei Cloudflare einfügen.'); }
+      catch (e) { alert('Kopieren ging nicht: ' + e.message); }
+    };
+    $('#kdSpeichern').onclick = async () => {
+      const adresse = $('#kdAdresse').value.trim().replace(/\/+$/, ''), schluessel = $('#kdSchluessel').value.trim(), erg = $('#kdErgebnis');
+      if (adresse && !/^https:\/\//.test(adresse) && !/^\/|^http:\/\/(localhost|127\.0\.0\.1)/.test(adresse)) { erg.innerHTML = '<span class="minus">Die Adresse muss mit https:// beginnen.</span>'; return; }
+      Z.daten.einstellungen = { ...(Z.daten.einstellungen || {}), kursdienst: { adresse, schluessel } };
+      kursdienstSetzen(Z.daten);
+      try { await Ablage.speichern(Z.profil, Z.daten); } catch (e) { fehlerZeigen(e); return; }
+      if (!adresse) { erg.textContent = 'Gespeichert – ohne Kursdienst werden keine Kurse abgerufen.'; return; }
+      erg.textContent = 'Gespeichert, wird geprüft …';
+      try { const x = await Kurse.pruefen('EUNL.DE'); erg.innerHTML = x && x.kurs != null ? `<span class="plus">✓ Kursdienst antwortet</span> <span class="leise">(Probe: iShares Core MSCI World ${nf2.format(x.kurs)} ${esc(x.waehrung)})</span>` : '<span class="minus">Der Dienst antwortet, liefert aber keinen Kurs.</span>'; }
+      catch (e) { erg.innerHTML = `<span class="minus">${esc(e.message)}</span>`; }
+    };
+    $('#depNeu').onclick = async () => { if (await depotAnlegen()) einstellungen(); };
     if ($('#appInstall')) $('#appInstall').onclick = async () => { const e = teilenStand.install; teilenStand.install = null; e.prompt(); await e.userChoice; einstellungen(); };
     if ($('#odAnmelden')) $('#odAnmelden').onclick = () => OneDrive.anmelden(true);
     if ($('#odAbmelden')) $('#odAbmelden').onclick = () => { if (confirm('Von OneDrive abmelden? Die Daten bleiben im OneDrive.')) { OneDrive.abmelden(); start(); } };
@@ -1657,9 +1852,9 @@
       if (!confirm(`Diese ${kontoB.length} Kontobuchungen aus „${Z.profil.name}“ entfernen?\n\n${Object.entries(n).map(([a, z]) => z + ' × ' + (ARTNAME[a] || a)).join(', ')}\n\nSie haben keinen Einfluss auf Gewinn, IZF oder TTWROR. Die bisherige Fassung wird vorher gesichert (Einstellungen → Sicherungen) und lässt sich wiederherstellen.`)) return;
       try { const weg = new Set(kontoB); Z.daten.buchungen = Z.daten.buchungen.filter(b => !weg.has(b)); await Ablage.speichern(Z.profil, Z.daten); meldung(kontoB.length + ' Kontobuchungen entfernt.'); start(); } catch (e) { fehlerZeigen(e); }
     };
-    $('#neuUebernehmen').onclick = () => dateiWaehlen(async (bytes, name) => {
+    if ($('#neuUebernehmen')) $('#neuUebernehmen').onclick = () => dateiWaehlen(async (bytes, name) => {
       const d = await PP.uebernehmen(bytes, name);
-      try { await Ablage.speichern(Z.profil, { ...d, name: Z.profil.name }, { kurse: true }); } catch (e) { fehlerZeigen(e); return; }
+      try { await Ablage.speichern(Z.profil, { ...d, name: Z.profil.name, ...(Z.daten.einstellungen ? { einstellungen: Z.daten.einstellungen } : {}) }, { kurse: true }); } catch (e) { fehlerZeigen(e); return; }
       meldung('Übernommen: ' + d.buchungen.length + ' Buchungen.'); start();
     });
     tabellenVerbinden();
@@ -1681,10 +1876,11 @@
       <p>${text || 'Die Depotdaten liegen in deinem OneDrive (Ordner Apps\\Depot). Melde dich mit deinem Microsoft-Konto an.'}</p>
       <p class="leise klein">Die App sieht nur ihren eigenen Ordner, nicht das übrige OneDrive. Dein Passwort gibst du nur bei Microsoft ein.</p>
       <label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="merken" checked> Auf diesem Gerät angemeldet bleiben</label>
-      <div class="zeile" style="margin-top:14px"><button class="haupt" id="anmelden">Anmelden</button>${Ablage.profile().some(p => p.quelle !== 'onedrive') ? '<button id="ohne">Ohne OneDrive weiter</button>' : ''}</div>
+      <div class="zeile" style="margin-top:14px"><button class="haupt" id="anmelden">Anmelden</button>${Ablage.profile().some(p => p.quelle !== 'onedrive') ? '<button id="ohne">Ohne OneDrive weiter</button>' : (Ablage.profile().length ? '' : '<button id="ohneNeu" title="Die Daten liegen dann nur in diesem Browser. Später lassen sie sich in den Einstellungen nach OneDrive verschieben.">Ohne OneDrive anfangen</button>')}</div>
     </div></div>`;
     $('#anmelden').onclick = () => OneDrive.anmelden($('#merken').checked);
     if ($('#ohne')) $('#ohne').onclick = () => { const p = Ablage.profile().find(x => x.quelle !== 'onedrive'); Ablage.aktivieren(p.id); start(); };
+    if ($('#ohneNeu')) $('#ohneNeu').onclick = () => startseite(false);
   }
   function startseite(weiterer) {
     $('#hauptnav').hidden = !weiterer;
@@ -1692,20 +1888,36 @@
     const od = Ablage.onedriveMoeglich() && OneDrive.angemeldet();
     inhalt().innerHTML = `<div class="start"><div class="karte">
       <h1>${weiterer ? 'Weiteren Datenbestand anlegen' : 'Willkommen'}</h1>
-      <p>Übernimm deine Daten aus Portfolio Performance: alle Käufe, Verkäufe, Dividenden und Kurse. Die Datei wird nur gelesen, nie verändert.</p>
       <label for="nName">Name des Datenbestands</label>
       <input type="text" id="nName" value="" placeholder="z. B. Mein Depot">
       <p class="leise klein">Speicherort: <b>${od ? 'OneDrive (Apps\\Depot)' : 'nur dieser Browser'}</b></p>
-      <div class="zeile" style="margin-top:14px"><button class="haupt" id="nDatei">.portfolio-Datei wählen …</button>${weiterer ? '<button id="nAbbruch">Abbrechen</button>' : ''}</div>
+      <div class="start-wege">
+        <div><h3>Neu anfangen</h3><p class="leise">Leerer Datenbestand. Danach Depot anlegen und Käufe von Hand erfassen oder die PDFs deiner Bank einlesen (Consorsbank, Trade Republic, Smartbroker, Finvesto).</p>
+          <button class="haupt" id="nLeer">Leer anfangen</button></div>
+        <div><h3>Aus Portfolio Performance</h3><p class="leise">Alle Käufe, Verkäufe, Dividenden, Kurse und Klassifizierungen übernehmen. Die Datei wird nur gelesen, nie verändert.</p>
+          <button id="nDatei">.portfolio-Datei wählen …</button></div>
+      </div>
+      ${weiterer ? '<div class="zeile" style="margin-top:14px"><button id="nAbbruch">Abbrechen</button></div>' : ''}
       ${test ? `<p class="leise klein" id="testDateien"></p>` : ''}
     </div></div>`;
+    // Kursdienst: beim weiteren Bestand vom aktuellen übernehmen, sonst leer (eigener Dienst in den Einstellungen)
+    const kursdienst = () => ({ einstellungen: { kursdienst: weiterer && Z.daten ? { adresse: window.KURSDIENST || '', schluessel: window.KURSDIENST_SCHLUESSEL || '' } : { adresse: '', schluessel: '' } } });
     const anlegen = async (bytes, datei) => {
-      const d = await PP.uebernehmen(bytes, datei);
+      const d = { ...await PP.uebernehmen(bytes, datei), ...kursdienst() };
       const name = $('#nName').value.trim() || datei.replace(/\.portfolio$/, '');
       meldung('Wird gespeichert …');
       await Ablage.neu(name, d, od ? 'onedrive' : 'browser'); meldung(`„${name}“ angelegt: ${d.buchungen.length} Buchungen.`); start();
     };
     $('#nDatei').onclick = () => dateiWaehlen(anlegen);
+    $('#nLeer').onclick = async () => {
+      const name = $('#nName').value.trim();
+      if (!name) { $('#nName').focus(); meldung('Bitte zuerst einen Namen eingeben.'); return; }
+      const d = { format: 'depot-app', version: 1, waehrung: 'EUR', herkunft: { art: 'Neu angelegt', uebernommen: new Date().toISOString() },
+        wertpapiere: [], konten: [], depots: [], buchungen: [], sparplaene: [], kurse: {}, klassifizierungen: [klassifizierungNeu('Anlagekategorien')], ...kursdienst() };
+      $('#nLeer').disabled = true;
+      try { await Ablage.neu(name, d, od ? 'onedrive' : 'browser'); meldung(`„${name}“ angelegt.`); await start(); location.hash = '#uebersicht'; }
+      catch (e) { $('#nLeer').disabled = false; fehlerZeigen(e); }
+    };
     if ($('#nAbbruch')) $('#nAbbruch').onclick = () => zeigen();
     // Testbetrieb (nur am PC mit Testserver -Testdaten): Portfolio-Performance-Dateien direkt übernehmen
     if (test) fetch('/_pp/').then(r => r.ok ? r.json() : []).then(l => {
@@ -1790,8 +2002,15 @@
     } catch (e) { console.error(e); inhalt().innerHTML = `<p class="warnung">Fehler: ${esc(e.message)}</p>`; }
     if (zeigen.gleicheSeite) window.scrollTo(0, y);
   }
+  /** Kursdienst des Datenbestands: eigene Adresse und Schlüssel; ältere Bestände ohne Einstellung nutzen die Vorgabe */
+  function kursdienstSetzen(d) {
+    const kd = d && d.einstellungen && d.einstellungen.kursdienst;
+    window.KURSDIENST = kd ? (kd.adresse || '') : (window.KURSDIENST_VORGABE || '');
+    window.KURSDIENST_SCHLUESSEL = kd ? (kd.schluessel || '') : '';
+  }
   function datenSetzen(d) {
     Z.daten = d;
+    kursdienstSetzen(d);
     Z.wpCache = new Map(d.wertpapiere.map(w => [w.id, w]));
     Z.stichtag = R.stichtag(d);
     if (Z.depot && !d.depots.some(x => x.id === Z.depot)) Z.depot = '';

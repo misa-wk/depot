@@ -34,11 +34,14 @@
   }
 
   async function holen(weg) {
-    if (!DIENST()) throw new Error('Der Kursdienst ist noch nicht eingerichtet.');
+    if (!DIENST()) throw new Error('Der Kursdienst ist noch nicht eingerichtet (Einstellungen → Kursdienst).');
     let r;
-    try { r = await fetch(DIENST() + weg, { cache: 'no-store' }); }
-    catch (e) { throw Object.assign(new Error('Kursdienst nicht erreichbar. Bitte Internetverbindung prüfen.'), { name: 'NetzFehler' }); }
+    const schluessel = global.KURSDIENST_SCHLUESSEL || '';
+    try { r = await fetch(DIENST() + weg, { cache: 'no-store', headers: schluessel ? { 'X-Schluessel': schluessel } : {} }); }
+    catch (e) { throw Object.assign(new Error('Kursdienst nicht erreichbar. Bitte Internetverbindung und Adresse prüfen (Einstellungen → Kursdienst).'), { name: 'NetzFehler' }); }
     const j = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error('Kursdienst: Zugangsschlüssel fehlt oder ist falsch (Einstellungen → Kursdienst).');
+    if (r.status === 403) throw new Error('Kursdienst: Diese Seite ist dort nicht freigegeben.');
     if (!r.ok) throw new Error('Kursdienst: ' + (j.fehler || r.status));
     return j;
   }

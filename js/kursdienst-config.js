@@ -1,7 +1,8 @@
-/* Adresse des eigenen Kursdienstes (Cloudflare Worker, Quelltext in kursdienst\worker.js).
-   Leer = am PC-Testserver den Nachbau unter /_kurse benutzen, online: Kursabruf nicht eingerichtet. */
+/* Kursdienst (Cloudflare Worker, Quelltext in kursdienst/worker.js).
+   Jeder Datenbestand hat seine eigene Adresse und seinen Zugangsschlüssel (Einstellungen → Kursdienst).
+   VORGABE gilt nur für ältere Datenbestände, die noch keine eigene Einstellung haben. */
 (function () {
-  const echt = 'https://kursdienst.misa-wk.workers.dev';
-  const testserver = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.port === '8780';
-  window.KURSDIENST = echt || (testserver ? '/_kurse' : '');
+  window.KURSDIENST_VORGABE = 'https://kursdienst.misa-wk.workers.dev';
+  window.KURSDIENST = '';
+  window.KURSDIENST_SCHLUESSEL = '';
 })();
