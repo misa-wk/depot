@@ -362,3 +362,15 @@ ol.anleitung li { margin-bottom: 4px; }
 .w-treffer { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; max-height: 200px; overflow: auto; }
 .w-treffer button { text-align: left; font-size: 13px; padding: 4px 8px; }
 #wpFenster { width: min(560px, 96vw); }
+/* Fadenkreuz in Diagrammen: senkrechte Linie mit Werten */
+.fk { position: relative; }
+.fk svg { touch-action: pan-y; cursor: crosshair; }
+.fk-linie { position: absolute; width: 1px; background: rgba(255,255,255,.5); pointer-events: none; }
+.fk-punkt { position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; border-radius: 50%; background: #4c9be8; border: 2px solid #fff; pointer-events: none; }
+.fk-box { position: absolute; z-index: 6; pointer-events: none; background: rgba(22,22,22,.95); border: 1px solid #3a3a3a; border-radius: 6px; padding: 6px 10px; font-size: 12px; line-height: 1.5; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+.fk-box .fk-datum { color: #9a9a9a; margin-bottom: 2px; }
+.fk-box .z { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.fk-box .z i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.fk-box .z b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fk-marken { margin-top: 5px; padding-top: 5px; border-top: 1px solid #333; display: flex; flex-direction: column; gap: 4px; }
+.fk-marken > div { border-left: 3px solid; padding-left: 6px; white-space: pre-line; color: #cfcfcf; }

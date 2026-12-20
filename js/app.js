@@ -260,6 +260,56 @@
    *  punkte: [{datum, wert, kosten?}] · opt: { kurs: Kursdiagramm, art: 'ueb'|'wp' (Zahnrad), kosten: Einstandslinie zeigen,
    *  linien: [{name, farbe, punkte:[{datum, wert|null}], stufe, strich}], marken: [{datum, farbe, titel}] }
    */
+  // ---------- Fadenkreuz: senkrechte Linie mit den Werten an der Mausposition ----------
+  // d: { B, H, L, Rr, O, U, t0, t1, zeit: 'datum'|'uhr', yv(v), serien: [{name, farbe, fmt, pp: [[t, v]]}], zusatz(werte), marken: [{t, farbe, text}] }
+  const FK = new Map(); let fkNr = 0, fkAktiv = null;
+  function fkHtml(svg, d) {
+    const id = 'fk' + (++fkNr); FK.set(id, d); if (FK.size > 40) FK.delete(FK.keys().next().value);
+    return `<div class="fk" data-fk="${id}">${svg}<div class="fk-linie" hidden></div><div class="fk-punkt" hidden></div><div class="fk-box" hidden></div></div>`;
+  }
+  function fkVerstecken() {
+    if (!fkAktiv) return;
+    fkAktiv.querySelectorAll('.fk-linie,.fk-punkt,.fk-box').forEach(x => x.hidden = true); fkAktiv = null;
+  }
+  function fkZeigen(e) {
+    const el = e.target && e.target.closest ? e.target.closest('.fk') : null;
+    if (!el) { fkVerstecken(); return; }
+    const d = FK.get(el.dataset.fk), svg = el.querySelector('svg'); if (!d || !svg) return;
+    if (fkAktiv && fkAktiv !== el) fkVerstecken();
+    const r = svg.getBoundingClientRect(), vx = (e.clientX - r.left) / r.width * d.B, x0 = d.L, x1 = d.B - d.Rr;
+    if (vx < x0 - 6 || vx > x1 + 6) { fkVerstecken(); return; }
+    const t = d.t0 + (d.t1 - d.t0) * Math.min(1, Math.max(0, (vx - x0) / (x1 - x0)));
+    const pp = d.serien[0].pp; let lo = 0, hi = pp.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pp[m][0] < t) lo = m + 1; else hi = m; }
+    if (lo > 0 && t - pp[lo - 1][0] < pp[lo][0] - t) lo--;
+    const tp = pp[lo][0];
+    const wertAm = a => { let l = 0, h = a.length - 1, k = -1; while (l <= h) { const m = (l + h) >> 1; if (a[m][0] <= tp) { k = m; l = m + 1; } else h = m - 1; } return k < 0 ? null : a[k][1]; };
+    const werte = d.serien.map((s, i) => i ? wertAm(s.pp) : pp[lo][1]);
+    const zeile = (f, name, text) => `<div class="z"><span><i style="background:${f}"></i>${esc(name)}</span><b>${text}</b></div>`;
+    let html = `<div class="fk-datum">${d.zeit === 'uhr' ? new Date(tp).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr' : datumDE(R.datumAus(tp))}</div>`
+      + d.serien.map((s, i) => werte[i] == null || !isFinite(werte[i]) ? '' : zeile(s.farbe, s.name, s.fmt(werte[i]))).join('')
+      + (d.zusatz ? d.zusatz(werte).map(([f, n, txt]) => zeile(f, n, txt)).join('') : '');
+    // Käufe/Verkäufe/Dividenden, die zu diesem Punkt gehören (bis zur Mitte zum Nachbarpunkt)
+    if (d.marken && d.marken.length) {
+      const von = lo > 0 ? (pp[lo - 1][0] + tp) / 2 : -Infinity, bis = lo < pp.length - 1 ? (pp[lo + 1][0] + tp) / 2 : Infinity;
+      const mk = d.marken.filter(m => m.t > von && m.t <= bis);
+      if (mk.length) html += '<div class="fk-marken">' + mk.slice(0, 3).map(m => `<div style="border-color:${m.farbe}">${esc(m.text.split('\n').slice(0, 4).join('\n'))}</div>`).join('') + (mk.length > 3 ? `<div class="leise">… und ${mk.length - 3} weitere</div>` : '') + '</div>';
+    }
+    const er = el.getBoundingClientRect(), sx = r.width / d.B, sy = r.height / d.H, oben = r.top - er.top, links = r.left - er.left;   // SVG hat kein offsetTop
+    const lx = links + (x0 + (x1 - x0) * (tp - d.t0) / ((d.t1 - d.t0) || 1)) * sx;
+    const linie = el.querySelector('.fk-linie'), punkt = el.querySelector('.fk-punkt'), box = el.querySelector('.fk-box');
+    Object.assign(linie.style, { left: lx + 'px', top: oben + d.O * sy + 'px', height: (d.H - d.O - d.U) * sy + 'px' }); linie.hidden = false;
+    if (d.yv && werte[0] != null) { Object.assign(punkt.style, { left: lx + 'px', top: oben + d.yv(werte[0]) * sy + 'px', backgroundColor: d.serien[0].farbe }); punkt.hidden = false; } else punkt.hidden = true;
+    box.innerHTML = html; box.hidden = false;
+    const bw = box.offsetWidth, rechts = lx + 14 + bw <= el.clientWidth;
+    box.style.left = (rechts ? lx + 14 : Math.max(0, lx - 14 - bw)) + 'px'; box.style.top = oben + 6 + 'px';
+    fkAktiv = el;
+  }
+  document.addEventListener('pointermove', fkZeigen, { passive: true });
+  document.addEventListener('pointerdown', fkZeigen, { passive: true });
+  document.addEventListener('pointerout', e => { if (fkAktiv && e.pointerType === 'mouse' && !fkAktiv.contains(e.relatedTarget)) fkVerstecken(); });
+  addEventListener('scroll', () => fkVerstecken(), { passive: true, capture: true });
+
   function diagramm(punkte, opt = {}) {
     if (punkte.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
     const kurs = !!opt.kurs, linien = opt.linien || [], marken = opt.marken || [];
@@ -303,10 +353,16 @@
     const lin = linien.map(l => `<path d="${pfad(l.punkte, p => p.wert, l.stufe)}" fill="none" stroke="${l.farbe}" stroke-width="1.6" ${l.strich ? `stroke-dasharray="${l.strich}"` : ''} vector-effect="non-scaling-stroke"/>`).join('');
     const legende = [kurs ? [FARBE.wert, 'Kurs in €'] : [FARBE.wert, 'Depotwert'], ...(!kurs && opt.kosten ? [[FARBE.kapital, 'Eingesetztes Kapital (Einstand)']] : []), ...linien.map(l => [l.farbe, l.name]),
       ...[...new Map(marken.map(m => [m.art, m])).values()].map(m => [m.farbe, m.art])].map(([f, t]) => `<span><i style="background:${f}"></i>${esc(t)}</span>`).join('');
+    const fmt = kurs ? v => nf2.format(v) + ' €' : eur, ep = pp => pp.map(p => [R.epoch(p.datum), p.wert]);
+    const serien = [{ name: kurs ? 'Kurs' : 'Depotwert', farbe: FARBE.wert, fmt, pp: ep(punkte) }];
+    if (!kurs && opt.kosten) serien.push({ name: 'Eingesetztes Kapital', farbe: FARBE.kapital, fmt, pp: punkte.map(p => [R.epoch(p.datum), p.kosten]) });
+    linien.forEach(l => serien.push({ name: l.name, farbe: l.farbe, fmt, pp: ep(l.punkte) }));
+    const fk = { B, H, L, Rr: 8, O, U, t0: e0, t1: e1, zeit: 'datum', yv: y, serien, marken: marken.map(m => ({ t: R.epoch(m.datum), farbe: m.farbe, text: m.titel })),
+      zusatz: !kurs && opt.kosten ? w => w[0] != null && w[1] != null ? [[w[0] - w[1] >= 0 ? FARBE.kauf : FARBE.verkauf, 'Gewinn', `<span class="${farbe(w[0] - w[1])}">${eur(w[0] - w[1], true)}</span>`]] : [] : null };
     return `${opt.art ? `<button class="zahnrad dia" data-diagramm="${opt.art}" title="Diagramm einstellen" aria-label="Diagramm einstellen">⚙</button>` : ''}
-      <svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse}
+      ${fkHtml(`<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse}
       <path d="${flaeche}" fill="rgba(76,155,232,.16)"/>${mk}<path d="${pfad(punkte, p => p.wert)}" fill="none" stroke="${FARBE.wert}" stroke-width="2" vector-effect="non-scaling-stroke"/>
-      ${!kurs && opt.kosten ? `<path d="${pfad(punkte, p => p.kosten)}" fill="none" stroke="${FARBE.kapital}" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>` : ''}${lin}</svg>
+      ${!kurs && opt.kosten ? `<path d="${pfad(punkte, p => p.kosten)}" fill="none" stroke="${FARBE.kapital}" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>` : ''}${lin}</svg>`, fk)}
       <div class="legende">${legende}</div>`;
   }
   function diagrammVerbinden() {
@@ -435,12 +491,13 @@
     if (spanne <= 45) { ticks.length = 0; for (let e = e0 + 1; e <= e1; e++) if (new Date(e * 86400000).getUTCDay() === 1 || spanne <= 10) ticks.push(R.datumAus(e)); }
     const achse = ticks.filter((_, i, a) => a.length <= 12 || i % Math.ceil(a.length / 12) === 0).map(t => `<text x="${x(t)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${spanne > 900 ? t.slice(0, 4) : spanne > 45 ? t.slice(5, 7) + '/' + t.slice(2, 4) : t.slice(8, 10) + '.' + t.slice(5, 7) + '.'}</text>`).join('');
     const nl = y(0), letzt = reihe[reihe.length - 1].wert, id = 'rd' + Math.random().toString(36).slice(2, 7);
-    return `<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">
+    const fk = { B, H, L, Rr, O, U, t0: e0, t1: e1, zeit: 'datum', yv: y, serien: [{ name: titel.replace(/^Zeitgewichtete Rendite \(TTWROR\)/, 'TTWROR'), farbe: '#bbb', fmt: w => `<span class="${farbe(w)}">${proz(w)}</span>`, pp: reihe.map(p => [R.epoch(p.datum), p.wert]) }] };
+    return `${fkHtml(`<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">
       <defs><clipPath id="${id}o"><rect x="0" y="0" width="${B}" height="${nl}"/></clipPath><clipPath id="${id}u"><rect x="0" y="${nl}" width="${B}" height="${H - nl}"/></clipPath></defs>
       ${gitter.join('')}${achse}
       <path d="${flaeche}" fill="rgba(76,175,110,.55)" clip-path="url(#${id}o)"/><path d="${flaeche}" fill="rgba(229,83,75,.6)" clip-path="url(#${id}u)"/>
       <path d="${linie}" fill="none" stroke="#bbb" stroke-width="1" vector-effect="non-scaling-stroke"/>
-      <line x1="${L}" x2="${B - Rr}" y1="${nl}" y2="${nl}" stroke="#777" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>
+      <line x1="${L}" x2="${B - Rr}" y1="${nl}" y2="${nl}" stroke="#777" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`, fk)}
       <div class="legende"><span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>${esc(titel)}: ${proz(letzt)}</span></div>`;
   }
 
@@ -465,9 +522,13 @@
       ? `<defs><clipPath id="${id}o"><rect x="0" y="0" width="${B}" height="${yb}"/></clipPath><clipPath id="${id}u"><rect x="0" y="${yb}" width="${B}" height="${H - yb}"/></clipPath></defs>
          <path d="${flaeche}" fill="rgba(76,175,110,.55)" clip-path="url(#${id}o)"/><path d="${flaeche}" fill="rgba(229,83,75,.6)" clip-path="url(#${id}u)"/>`
       : `<path d="${flaeche}" fill="rgba(76,155,232,.16)"/>`;
-    return `<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse.join('')}${flaechen}
+    const fk = { B, H, L, Rr, O, U, t0: z0, t1: z1, zeit: 'uhr', yv: y,
+      serien: [opt.prozent ? { name: 'Veränderung zum Vortag', farbe: '#bbb', fmt: w => `<span class="${farbe(w)}">${proz(w)}</span>`, pp: pp.map(p => [p.z, p.wert]) }
+        : { name: 'Depotwert', farbe: FARBE.wert, fmt: eur, pp: pp.map(p => [p.z, p.wert]) }],
+      zusatz: opt.prozent ? null : w => w[0] == null ? [] : [[FARBE.kapital, 'zum Vortag', `<span class="${farbe(w[0] - basis)}">${eur(w[0] - basis, true)}</span>`]] };
+    return `${fkHtml(`<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse.join('')}${flaechen}
       <line x1="${L}" x2="${B - Rr}" y1="${yb}" y2="${yb}" stroke="#9b9b9b" stroke-width="1.2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
-      <path d="${linie}" fill="none" stroke="${opt.prozent ? '#bbb' : FARBE.wert}" stroke-width="${opt.prozent ? 1 : 2}" vector-effect="non-scaling-stroke"/></svg>
+      <path d="${linie}" fill="none" stroke="${opt.prozent ? '#bbb' : FARBE.wert}" stroke-width="${opt.prozent ? 1 : 2}" vector-effect="non-scaling-stroke"/></svg>`, fk)}
       <div class="legende">${opt.prozent ? `<span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>Veränderung zum Vortag: ${proz(letzt)}</span>`
         : `<span><i style="background:${FARBE.wert}"></i>Depotwert (${uhr(pp[pp.length - 1].z)} Uhr)</span><span><i style="background:${FARBE.kapital}"></i>Schlussstand Vortag: ${eur(basis)}</span>`}
         ${opt.hinweis ? `<span class="leise">${opt.hinweis}</span>` : ''}</div>`;
