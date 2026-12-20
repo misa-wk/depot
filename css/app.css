@@ -296,8 +296,8 @@ table.hm tbody tr:hover td { filter: brightness(1.2); }
 }
 
 /* Performance je Anlagekategorie */
-.perf-raster { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 10px; }
-@media (max-width: 1400px) { .perf-raster { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.perf-raster { display: grid; grid-template-columns: repeat(var(--perf-n4, 4), minmax(0, 1fr)); gap: 16px; margin-top: 10px; }
+@media (max-width: 1100px) { .perf-raster { grid-template-columns: repeat(var(--perf-n2, 2), minmax(0, 1fr)); } }
 @media (max-width: 700px) { .perf-raster { grid-template-columns: 1fr; } }
 .perf-spalte { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; }
 .perf-spalte h2 { margin: 0 0 4px; }
@@ -379,3 +379,12 @@ ol.anleitung li { margin-bottom: 4px; }
 .fk-t { position: absolute; font-size: 11px; line-height: 1; color: #8a8a8a; white-space: nowrap; pointer-events: none; transform: translateY(-85%); font-variant-numeric: tabular-nums; }
 .fk-t.e { transform: translate(-100%, -85%); }
 .fk-t.m { transform: translate(-50%, -85%); }
+/* Performance: auf breiten Bildschirmen alle Gruppen in einer Reihe (bis 6, sonst gleichmäßig verteilt) */
+@media (min-width: 1700px) { .perf-raster { grid-template-columns: repeat(var(--perf-n, 4), minmax(0, 1fr)); gap: 12px; } }
+/* Monatsrenditen in schmalen Performance-Karten: kleinere Schrift, damit die Zahlen nicht aneinanderstoßen */
+.perf-spalte { container-type: inline-size; }
+@container (max-width: 440px) {
+  .perf-hm table.hm { font-size: 9px; letter-spacing: -.3px; border-spacing: 1px; }
+  .perf-hm table.hm .hm-j { width: 24px; }
+  .perf-hm table.hm .hm-s { width: 30px; }
+}

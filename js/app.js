@@ -629,6 +629,8 @@
     return gruppen;
   }
 
+  /** Spaltenzahl der Performance-Karten: die ganze Breite nutzen, Reihen gleichmäßig füllen (höchstens k je Reihe) */
+  const perfSpalten = n => ['', 6, 4, 2].slice(1).map((k, i) => `--perf-n${i ? k : ''}:${n <= k ? n : Math.ceil(n / Math.ceil(n / k))}`).join(';');
   function performance() {
     const zr = zeitraum(), df = depotFilter();
     const tx = Z.daten.klassifizierungen || [];
@@ -717,7 +719,7 @@
       <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Diagramm</span><button data-perfdia="geld" class="${diaArt === 'geld' ? 'aktiv' : ''}" title="${esc(T.geld)}">Rendite auf eingesetztes Geld</button><button data-perfdia="ttwror" class="${diaArt === 'ttwror' ? 'aktiv' : ''}" title="${esc(TIPP.ttwror)}">TTWROR</button></div></div>
       ${zeitwahlHtml()}
       ${tx.length ? '' : '<p class="leise">Tipp: Mit einer Klassifizierung (z. B. Anlagekategorien aus Portfolio Performance) erscheinen hier Aktien, ETF, Edelmetalle … nebeneinander.</p>'}
-      <div class="perf-raster">${spalten}</div>
+      <div class="perf-raster" style="${perfSpalten((spalten.match(/class="karte perf-spalte/g) || []).length || 1)}">${spalten}</div>
       ${ohneBestand.length || alleZeigen ? `<p class="leise klein"><label><input type="checkbox" id="perfAlle" ${alleZeigen ? 'checked' : ''}> Auch Gruppen ohne heutigen Bestand zeigen${ohneBestand.length ? ' (' + ohneBestand.map(esc).join(', ') + ')' : ''}</label> – in „Gesamt“ sind sie immer enthalten.</p>` : ''}`;
     const kl = $('#perfKlasse'); if (kl) kl.onchange = () => { localStorage.setItem('depot.perfKlasse', kl.value); performance(); };
     document.querySelectorAll('[data-perfdia]').forEach(b => b.onclick = () => { localStorage.setItem('depot.perfDia', b.dataset.perfdia); performance(); });
