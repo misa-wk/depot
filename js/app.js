@@ -1789,20 +1789,32 @@
     const stueck = (ri, ra, w1, w2) => { const g = w2 - w1 > Math.PI ? 1 : 0, [a, b] = pt(ra, w1), [c, d] = pt(ra, w2), [e, f] = pt(ri, w2), [g2, h] = pt(ri, w1);
       if (w2 - w1 >= 2 * Math.PI - 1e-6) return `M${M - ra},${M}a${ra},${ra} 0 1,0 ${2 * ra},0a${ra},${ra} 0 1,0 ${-2 * ra},0M${M - ri},${M}a${ri},${ri} 0 1,1 ${2 * ri},0a${ri},${ri} 0 1,1 ${-2 * ri},0Z`;
       return `M${a},${b}A${ra},${ra} 0 ${g},1 ${c},${d}L${e},${f}A${ri},${ri} 0 ${g},0 ${g2},${h}Z`; };
+    // Stück in L-Form: innen über den ganzen Winkel, ab wTeil bis ganz nach außen (rE) – für Klassen mit Unterklassen und direkten Wertpapieren
+    const lStueck = (ri, ra, rE, w1, wT, w2) => { const [a, b] = pt(ri, w1), [c, d] = pt(ra, w1), [e, f] = pt(ra, wT), [g, h] = pt(rE, wT), [i, j] = pt(rE, w2), [k2, l] = pt(ri, w2);
+      const gr = x => x > Math.PI ? 1 : 0;
+      return `M${a},${b}L${c},${d}A${ra},${ra} 0 ${gr(wT - w1)},1 ${e},${f}L${g},${h}A${rE},${rE} 0 ${gr(w2 - wT)},1 ${i},${j}L${k2},${l}A${ri},${ri} 0 ${gr(w2 - w1)},0 ${a},${b}Z`; };
     let svg = '';
+    // Wertpapiere stehen immer im äußersten Ring; Klassen ohne Unterklassen reichen bis an diesen Ring heran
     const zeichnen = (k, d, w1, w2) => {
       if (d > 0) {
-        const ri = r0 + (d - 1) * ring, ra = ri + ring, wm = (w1 + w2) / 2, rm = (ri + ra) / 2;
+        const ri = r0 + (d - 1) * ring, rWp = r0 + (T - 1) * ring, wm = (w1 + w2) / 2;
+        const mitKl = k.kinder.some(x => !x.wp), mitWp = k.kinder.some(x => x.wp);
+        const ra = k.wp ? ri + ring : !mitKl && mitWp ? rWp : ri + ring, rm = (ri + ra) / 2;
         const tip = `${k.name}: ${eur(k.wert)} (${proz(gesamt ? k.wert / gesamt : 0, false)})`;
-        svg += `<path d="${stueck(ri, ra, w1, w2)}" fill="${k.f}" stroke="#1b1b1b" stroke-width="1" data-kl="${esc(k.name)}"><title>${esc(tip)}</title></path>`;
+        let form = stueck(ri, ra, w1, w2);
+        if (!k.wp && mitKl && mitWp && ri + ring < rWp && w2 - w1 < 2 * Math.PI - 1e-6) {
+          const wT = w1 + (w2 - w1) * k.kinder.filter(x => !x.wp).reduce((s, x) => s + x.wert, 0) / (k.wert || 1);
+          form = lStueck(ri, ri + ring, rWp, w1, wT, w2);
+        }
+        svg += `<path d="${form}" fill="${k.f}" stroke="#1b1b1b" stroke-width="1" data-kl="${esc(k.name)}"><title>${esc(tip)}</title></path>`;
         if ((w2 - w1) * rm > 13) {
-          const grad = wm * 180 / Math.PI, links = grad > 180, [x, y] = pt(rm, wm), maxZ = Math.floor((ring - 10) / 6.2);
+          const grad = wm * 180 / Math.PI, links = grad > 180, [x, y] = pt(rm, wm), maxZ = Math.floor((ra - ri - 10) / 6.2);
           const text = k.name.length > maxZ ? k.name.slice(0, Math.max(3, maxZ - 1)) + '…' : k.name;
           svg += `<text x="${x}" y="${y}" transform="rotate(${links ? grad + 90 : grad - 90} ${x} ${y})" text-anchor="middle" dominant-baseline="central" class="kl-text">${esc(text)}</text>`;
         }
       }
       let w = w1;
-      for (const x of k.kinder) { const w2x = w + (w2 - w1) * x.wert / (k.wert || 1); zeichnen(x, d + 1, w, w2x); w = w2x; }
+      for (const x of k.kinder) { const w2x = w + (w2 - w1) * x.wert / (k.wert || 1); zeichnen(x, x.wp ? T : d + 1, w, w2x); w = w2x; }
     };
     zeichnen(wurzel, 0, 0, 2 * Math.PI);
     svg = `<svg viewBox="0 0 ${G} ${G}" class="sunburst"><circle cx="${M}" cy="${M}" r="${r0}" fill="${wurzel.f}" stroke="#1b1b1b"/>
@@ -1965,13 +1977,33 @@
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
     inp.onchange = async () => {
       const datei = inp.files[0]; if (!datei) return;
-      let liste;
-      try { const j = JSON.parse(await datei.text()); liste = Array.isArray(j) ? j : j.eintraege; if (!Array.isArray(liste)) throw 0; }
+      let liste, umbauListe = [];
+      try { const j = JSON.parse(await datei.text()); liste = Array.isArray(j) ? j : j.eintraege || []; umbauListe = Array.isArray(j.umbau) ? j.umbau : []; if (!Array.isArray(liste) || (!liste.length && !umbauListe.length)) throw 0; }
       catch (e) { alert('Die Datei ist keine gültige Vorschlagsdatei.'); return; }
       const kls = JSON.parse(JSON.stringify(Z.daten.klassifizierungen || []));
       const pfad = (t, k) => { const kn = new Map(t.klassen.map(x => [x.id, x])); const p = []; let x = k; while (x && x.eltern && kn.has(x.eltern)) { p.unshift(x.name); x = kn.get(x.eltern); } return p.join(' › '); };
       const norm = s => String(s || '').replace(/\s*(›|>)\s*/g, ' › ').trim().toLowerCase();
-      const aend = [], probleme = [];
+      const aend = [], probleme = [], umbau = [];
+      // Umbau vor den Zuordnungen: { klassifizierung, zwischenebenenEntfernen: true } oder { klassifizierung, umbenennen: { von: "Pfad", nach: "Name" } }
+      for (const u of umbauListe) {
+        const t = kls.find(x => norm(x.name) === norm(u.klassifizierung));
+        if (!t) { probleme.push(`Umbau: Klassifizierung „${u.klassifizierung}“ fehlt`); continue; }
+        if (u.zwischenebenenEntfernen) {
+          const wurzel = t.klassen.find(x => !x.eltern), oben = new Set(t.klassen.filter(x => x.eltern === wurzel.id).map(x => x.id));
+          const weg = t.klassen.filter(x => oben.has(x.eltern) && t.klassen.some(y => y.eltern === x.id));
+          for (const z of weg) {
+            const e = t.klassen.find(x => x.id === z.eltern);
+            t.klassen.filter(x => x.eltern === z.id).forEach(x => { x.eltern = e.id; });
+            for (const zu of z.zuordnungen || []) { (e.zuordnungen ||= []).push(zu); umbau.push(`${t.name}: ${wpName(zu.wp)} von „${pfad(t, z)}“ nach „${e.name}“`); }
+          }
+          if (weg.length) { t.klassen = t.klassen.filter(x => !weg.includes(x)); umbau.push(`${t.name}: ${weg.length} Zwischenebenen entfernt (${weg.slice(0, 6).map(x => x.name).join(', ')}${weg.length > 6 ? ' …' : ''}) – die Länder hängen direkt am Erdteil`); }
+        }
+        if (u.umbenennen) {
+          const k = t.klassen.find(x => x.eltern && norm(pfad(t, x)) === norm(u.umbenennen.von));
+          if (!k) { if (!t.klassen.some(x => x.eltern && x.name === u.umbenennen.nach)) probleme.push(`Umbau: „${u.umbenennen.von}“ nicht gefunden`); continue; }
+          umbau.push(`${t.name}: „${k.name}“ heißt jetzt „${u.umbenennen.nach}“`); k.name = u.umbenennen.nach;
+        }
+      }
       for (const e of liste) {
         const id = String(e.isin || e.wkn || '').toUpperCase();
         const wp = Z.daten.wertpapiere.find(w => id && ((w.isin || '').toUpperCase() === id || (w.wkn || '').toUpperCase() === id));
@@ -1982,12 +2014,12 @@
         if (bisher.length === 1 && bisher[0] === k && k.zuordnungen.find(z => z.wp === wp.id).gewicht === 1) continue;
         aend.push({ wp, t, k, bisher: bisher.map(x => pfad(t, x)).join(', ') });
       }
-      if (!aend.length) { alert(probleme.length ? 'Nichts zu ändern.\n\n' + probleme.join('\n') : 'Nichts zu ändern – alle Zuordnungen stimmen schon.'); return; }
+      if (!aend.length && !umbau.length) { alert(probleme.length ? 'Nichts zu ändern.\n\n' + probleme.join('\n') : 'Nichts zu ändern – alle Zuordnungen stimmen schon.'); return; }
       const f = document.createElement('dialog'); f.className = 'fenster';
       f.innerHTML = `<form method="dialog"><div class="fkopf"><h2>Zuordnungen übernehmen</h2></div>
-        <p class="leise" style="margin-top:0">Aus „${esc(datei.name)}“: ${aend.length} Änderungen. Gespeichert wird erst mit „Übernehmen“; der alte Stand wird vorher gesichert.</p>
-        <div class="tabelle-rahmen" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Wertpapier</th><th>Klassifizierung</th><th>Bisher</th><th>Neu</th></tr></thead><tbody>
-        ${aend.map(a => `<tr><td class="name">${esc(a.wp.name)}</td><td>${esc(a.t.name)}</td><td class="leise">${esc(a.bisher || '–')}</td><td><b>${esc(pfad(a.t, a.k))}</b></td></tr>`).join('')}</tbody></table></div>
+        ${umbau.length ? `<p style="margin-top:0"><b>Umbau:</b><br>${umbau.map(esc).join('<br>')}</p>` : ''}<p class="leise" style="margin-top:0">Aus „${esc(datei.name)}“: ${aend.length} Änderungen bei Zuordnungen. Gespeichert wird erst mit „Übernehmen“; der alte Stand wird vorher gesichert.</p>
+        ${aend.length ? `<div class="tabelle-rahmen" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Wertpapier</th><th>Klassifizierung</th><th>Bisher</th><th>Neu</th></tr></thead><tbody>
+        ${aend.map(a => `<tr><td class="name">${esc(a.wp.name)}</td><td>${esc(a.t.name)}</td><td class="leise">${esc(a.bisher || '–')}</td><td><b>${esc(pfad(a.t, a.k))}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
         ${probleme.length ? `<p class="neg klein">Nicht übernommen:<br>${probleme.map(esc).join('<br>')}</p>` : ''}
         <div class="zeile knoepfe"><span style="flex:1"></span><button type="button" data-zu>Abbrechen</button><button value="ok" class="haupt">Übernehmen</button></div></form>`;
       document.body.appendChild(f); f.addEventListener('close', () => f.remove());
@@ -1996,7 +2028,7 @@
         for (const a of aend) { a.t.klassen.forEach(x => { x.zuordnungen = (x.zuordnungen || []).filter(z => z.wp !== a.wp.id); }); (a.k.zuordnungen ||= []).push({ wp: a.wp.id, gewicht: 1 }); }
         const d = { ...Z.daten, klassifizierungen: kls };
         f.querySelector('[value="ok"]').disabled = true;
-        try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung(`${aend.length} Zuordnungen übernommen.`); if (fertig) fertig(); }
+        try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung(umbau.length ? `Umbau und ${aend.length} Zuordnungen übernommen.` : `${aend.length} Zuordnungen übernommen.`); if (fertig) fertig(); }
         catch (err) { f.querySelector('[value="ok"]').disabled = false; fehlerZeigen(err); }
       };
       f.showModal();
