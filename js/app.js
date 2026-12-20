@@ -1818,10 +1818,11 @@
       <div class="kl-flaeche"><div class="karte kl-diagramm">${svg}</div>
       <div class="tabelle-rahmen kl-tabelle"><table><thead><tr><th>${esc(t.name)}</th><th class="z">Wert</th><th class="z">Anteil</th><th class="z nurpc" title="Kursgewinn der heutigen Stücke (ohne Dividenden)">Gewinn €</th></tr></thead>
       <tbody>${zeilen.join('')}</tbody><tfoot><tr><td>Summe</td><td class="z">${eur(gesamt)}</td><td class="z">100 %</td><td class="z nurpc"></td></tr></tfoot></table></div></div>
-      <p class="leise klein">Übernommen aus Portfolio Performance. Fahre über ein Segment, um Wert und Anteil zu sehen; ein Klick auf ein Wertpapier öffnet es. <button id="klNeu">Aus Portfolio Performance neu übernehmen …</button></p>`;
+      <p class="leise klein">Übernommen aus Portfolio Performance. Fahre über ein Segment, um Wert und Anteil zu sehen; ein Klick auf ein Wertpapier öffnet es. <button id="klNeu">Aus Portfolio Performance neu übernehmen …</button> <button id="klDatei" title="Zuordnungen aus einer Vorschlagsdatei (.json) übernehmen – vorher siehst du jede Änderung">Zuordnungen aus Datei übernehmen …</button></p>`;
     document.querySelectorAll('[data-kl-nr]').forEach(b => b.onclick = () => { location.hash = '#klassen/' + b.dataset.klNr; });
     document.querySelectorAll('tr[data-href]').forEach(r => r.onclick = () => { location.hash = r.dataset.href; });
     $('#klNeu').onclick = () => dateiWaehlen(async b => { await klassenUebernehmen(b); klassen(arg); });
+    $('#klDatei').onclick = () => zuordnungenAusDatei(() => klassen(arg));
     zeitwahlVerbinden();
   }
 
@@ -1958,6 +1959,51 @@
   }
 
   // ---------- Start / Anlegen ----------
+  /** Zuordnungen aus einer Vorschlagsdatei übernehmen: { eintraege: [{ isin|wkn, name, klassifizierung, klasse: "Europa" oder "Europa › Westeuropa" }] }
+      Je Eintrag ersetzt die Datei die bisherige Zuordnung des Wertpapiers in dieser Klassifizierung (100 %). Erst nach Bestätigung gespeichert. */
+  function zuordnungenAusDatei(fertig) {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+    inp.onchange = async () => {
+      const datei = inp.files[0]; if (!datei) return;
+      let liste;
+      try { const j = JSON.parse(await datei.text()); liste = Array.isArray(j) ? j : j.eintraege; if (!Array.isArray(liste)) throw 0; }
+      catch (e) { alert('Die Datei ist keine gültige Vorschlagsdatei.'); return; }
+      const kls = JSON.parse(JSON.stringify(Z.daten.klassifizierungen || []));
+      const pfad = (t, k) => { const kn = new Map(t.klassen.map(x => [x.id, x])); const p = []; let x = k; while (x && x.eltern && kn.has(x.eltern)) { p.unshift(x.name); x = kn.get(x.eltern); } return p.join(' › '); };
+      const norm = s => String(s || '').replace(/\s*(›|>)\s*/g, ' › ').trim().toLowerCase();
+      const aend = [], probleme = [];
+      for (const e of liste) {
+        const id = String(e.isin || e.wkn || '').toUpperCase();
+        const wp = Z.daten.wertpapiere.find(w => id && ((w.isin || '').toUpperCase() === id || (w.wkn || '').toUpperCase() === id));
+        const t = kls.find(x => norm(x.name) === norm(e.klassifizierung));
+        const k = t && t.klassen.find(x => x.eltern && norm(pfad(t, x)) === norm(e.klasse));
+        if (!wp || !t || !k) { probleme.push(`${e.name || id}: ${!wp ? 'Wertpapier nicht gefunden' : !t ? `Klassifizierung „${e.klassifizierung}“ fehlt` : `Klasse „${e.klasse}“ fehlt in ${t.name}`}`); continue; }
+        const bisher = t.klassen.filter(x => (x.zuordnungen || []).some(z => z.wp === wp.id));
+        if (bisher.length === 1 && bisher[0] === k && k.zuordnungen.find(z => z.wp === wp.id).gewicht === 1) continue;
+        aend.push({ wp, t, k, bisher: bisher.map(x => pfad(t, x)).join(', ') });
+      }
+      if (!aend.length) { alert(probleme.length ? 'Nichts zu ändern.\n\n' + probleme.join('\n') : 'Nichts zu ändern – alle Zuordnungen stimmen schon.'); return; }
+      const f = document.createElement('dialog'); f.className = 'fenster';
+      f.innerHTML = `<form method="dialog"><div class="fkopf"><h2>Zuordnungen übernehmen</h2></div>
+        <p class="leise" style="margin-top:0">Aus „${esc(datei.name)}“: ${aend.length} Änderungen. Gespeichert wird erst mit „Übernehmen“; der alte Stand wird vorher gesichert.</p>
+        <div class="tabelle-rahmen" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Wertpapier</th><th>Klassifizierung</th><th>Bisher</th><th>Neu</th></tr></thead><tbody>
+        ${aend.map(a => `<tr><td class="name">${esc(a.wp.name)}</td><td>${esc(a.t.name)}</td><td class="leise">${esc(a.bisher || '–')}</td><td><b>${esc(pfad(a.t, a.k))}</b></td></tr>`).join('')}</tbody></table></div>
+        ${probleme.length ? `<p class="neg klein">Nicht übernommen:<br>${probleme.map(esc).join('<br>')}</p>` : ''}
+        <div class="zeile knoepfe"><span style="flex:1"></span><button type="button" data-zu>Abbrechen</button><button value="ok" class="haupt">Übernehmen</button></div></form>`;
+      document.body.appendChild(f); f.addEventListener('close', () => f.remove());
+      f.querySelector('form').onsubmit = async ev => {
+        ev.preventDefault();
+        for (const a of aend) { a.t.klassen.forEach(x => { x.zuordnungen = (x.zuordnungen || []).filter(z => z.wp !== a.wp.id); }); (a.k.zuordnungen ||= []).push({ wp: a.wp.id, gewicht: 1 }); }
+        const d = { ...Z.daten, klassifizierungen: kls };
+        f.querySelector('[value="ok"]').disabled = true;
+        try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung(`${aend.length} Zuordnungen übernommen.`); if (fertig) fertig(); }
+        catch (err) { f.querySelector('[value="ok"]').disabled = false; fehlerZeigen(err); }
+      };
+      f.showModal();
+    };
+    inp.click();
+  }
+
   function dateiWaehlen(fertig) {
     const i = $('#ppDatei'); i.value = '';
     i.onchange = async () => {
