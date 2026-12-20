@@ -1737,8 +1737,11 @@
     });
   }
   /** Klassifizierung als Baum: Klasse → Unterklassen + Wertpapiere (Wert × Gewicht), mit Farben (f) */
-  function klassenBaum(t, best) {
+  function klassenBaum(t, best, aufteilen = false) {
     const jeWp = new Map(best.map(b => [b.wp, b]));
+    // „ETFs aufteilen“: Länderanteile laut Anbieter (wp.aufteilungen[Klassifizierung]); der Rest bleibt bei der normalen Zuordnung
+    const teile = new Map();
+    if (aufteilen) for (const w of Z.daten.wertpapiere) { const a = (w.aufteilungen || {})[t.name]; if (a && jeWp.has(w.id)) teile.set(w.id, a.anteile.filter(x => t.klassen.some(k => k.id === x.klasse))); }
   // Baum: Klasse → Unterklassen + Wertpapiere (Wert × Gewicht)
   const knoten = new Map(t.klassen.map(k => [k.id, { ...k, kinder: [], wert: 0, gewinn: 0 }]));
   let wurzel = null; const zugeordnet = new Map();
@@ -1746,10 +1749,13 @@
   for (const k of knoten.values()) {
     for (const z of k.zuordnungen) {
       const b = jeWp.get(z.wp); if (!b) continue;
-      k.kinder.push({ name: wpName(z.wp), wp: z.wp, wert: b.wert * z.gewicht, gewinn: b.gewinn * z.gewicht, kinder: [], rang: 1e9 });
+      const g = teile.has(z.wp) ? z.gewicht * Math.max(0, 1 - teile.get(z.wp).reduce((s, x) => s + x.anteil, 0)) : z.gewicht;
+      k.kinder.push({ name: wpName(z.wp), wp: z.wp, wert: b.wert * g, gewinn: b.gewinn * g, kinder: [], rang: 1e9, teil: teile.has(z.wp) ? 'übrige Länder' : '' });
       zugeordnet.set(z.wp, (zugeordnet.get(z.wp) || 0) + z.gewicht);
     }
   }
+  for (const [wp, liste] of teile) { const b = jeWp.get(wp); for (const x of liste) { const k = knoten.get(x.klasse);
+    k.kinder.push({ name: wpName(wp), wp, wert: b.wert * x.anteil, gewinn: b.gewinn * x.anteil, kinder: [], rang: 1e9, teil: `Anteil ${k.name}: ${proz(x.anteil, false)}` }); } }
   const ohne = best.filter(b => (zugeordnet.get(b.wp) || 0) < 0.999);
   if (ohne.length) wurzel.kinder.push({ name: 'Ohne Klassifizierung', farbe: '#666666', rang: 2e9, wert: 0, gewinn: 0,
     kinder: ohne.map(b => { const g = 1 - (zugeordnet.get(b.wp) || 0); return { name: wpName(b.wp), wp: b.wp, wert: b.wert * g, gewinn: b.gewinn * g, kinder: [] }; }) });
@@ -1781,7 +1787,9 @@
     const nr = Math.max(0, Math.min(tx.length - 1, parseInt(arg, 10) || 0)), t = tx[nr];
     const df = depotFilter();
     const best = R.bestaende(R.bewerten(Z.daten, R.durchrechnen(Z.daten, Z.stichtag).lose.filter(p => !df || df.includes(p.depot)), Z.stichtag));
-    const gesamt = best.reduce((s, b) => s + b.wert, 0), wurzel = klassenBaum(t, best);
+    const mitTeilen = Z.daten.wertpapiere.some(w => (w.aufteilungen || {})[t.name] && best.some(b => b.wp === w.id));
+    const aufteilen = mitTeilen && localStorage.getItem('depot.klAufteilen') === '1';
+    const gesamt = best.reduce((s, b) => s + b.wert, 0), wurzel = klassenBaum(t, best, aufteilen);
     const tiefe = k => 1 + Math.max(0, ...k.kinder.map(tiefe)), T = tiefe(wurzel) - 1;
     // Ringdiagramm (Sunburst)
     const G = 640, M = G / 2, r0 = T > 2 ? 90 : 120, ring = (M - 6 - r0) / Math.max(1, T);
@@ -1800,7 +1808,7 @@
         const ri = r0 + (d - 1) * ring, rWp = r0 + (T - 1) * ring, wm = (w1 + w2) / 2;
         const mitKl = k.kinder.some(x => !x.wp), mitWp = k.kinder.some(x => x.wp);
         const ra = k.wp ? ri + ring : !mitKl && mitWp ? rWp : ri + ring, rm = (ri + ra) / 2;
-        const tip = `${k.name}: ${eur(k.wert)} (${proz(gesamt ? k.wert / gesamt : 0, false)})`;
+        const tip = `${k.name}${k.teil ? ' (' + k.teil + ')' : ''}: ${eur(k.wert)} (${proz(gesamt ? k.wert / gesamt : 0, false)})`;
         let form = stueck(ri, ra, w1, w2);
         if (!k.wp && mitKl && mitWp && ri + ring < rWp && w2 - w1 < 2 * Math.PI - 1e-6) {
           const wT = w1 + (w2 - w1) * k.kinder.filter(x => !x.wp).reduce((s, x) => s + x.wert, 0) / (k.wert || 1);
@@ -1826,6 +1834,7 @@
     liste(wurzel, 0);
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Klassifizierung</h1>
       <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Aufteilung</span>${tx.map((x, i) => `<button data-kl-nr="${i}" class="${i === nr ? 'aktiv' : ''}">${esc(x.name)}</button>`).join('')}</div>
+      ${mitTeilen ? `<button id="klTeilen" class="${aufteilen ? 'aktiv' : ''}" title="${esc('Zeigt weltweit anlegende ETFs und Fonds aufgeteilt auf die Länder, in die sie investieren – nach den letzten Angaben der Anbieter.\nWas keinem der größten Länder zugeordnet ist, bleibt als „übrige Länder“ an der bisherigen Stelle.')}">ETFs aufteilen</button>` : ''}
       ${depotWahlHtml()}</div>
       <div class="kl-flaeche"><div class="karte kl-diagramm">${svg}</div>
       <div class="tabelle-rahmen kl-tabelle"><table><thead><tr><th>${esc(t.name)}</th><th class="z">Wert</th><th class="z">Anteil</th><th class="z nurpc" title="Kursgewinn der heutigen Stücke (ohne Dividenden)">Gewinn €</th></tr></thead>
@@ -1835,6 +1844,7 @@
     document.querySelectorAll('tr[data-href]').forEach(r => r.onclick = () => { location.hash = r.dataset.href; });
     $('#klNeu').onclick = () => dateiWaehlen(async b => { await klassenUebernehmen(b); klassen(arg); });
     $('#klDatei').onclick = () => zuordnungenAusDatei(() => klassen(arg));
+    if ($('#klTeilen')) $('#klTeilen').onclick = () => { localStorage.setItem('depot.klAufteilen', aufteilen ? '0' : '1'); klassen(arg); };
     zeitwahlVerbinden();
   }
 
@@ -1977,8 +1987,9 @@
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
     inp.onchange = async () => {
       const datei = inp.files[0]; if (!datei) return;
-      let liste, umbauListe = [];
-      try { const j = JSON.parse(await datei.text()); liste = Array.isArray(j) ? j : j.eintraege || []; umbauListe = Array.isArray(j.umbau) ? j.umbau : []; if (!Array.isArray(liste) || (!liste.length && !umbauListe.length)) throw 0; }
+      let liste, umbauListe = [], teileListe = [];
+      try { const j = JSON.parse(await datei.text()); liste = Array.isArray(j) ? j : j.eintraege || []; umbauListe = Array.isArray(j.umbau) ? j.umbau : []; teileListe = Array.isArray(j.aufteilungen) ? j.aufteilungen : [];
+        if (!Array.isArray(liste) || (!liste.length && !umbauListe.length && !teileListe.length)) throw 0; }
       catch (e) { alert('Die Datei ist keine gültige Vorschlagsdatei.'); return; }
       const kls = JSON.parse(JSON.stringify(Z.daten.klassifizierungen || []));
       const pfad = (t, k) => { const kn = new Map(t.klassen.map(x => [x.id, x])); const p = []; let x = k; while (x && x.eltern && kn.has(x.eltern)) { p.unshift(x.name); x = kn.get(x.eltern); } return p.join(' › '); };
@@ -2004,6 +2015,27 @@
           umbau.push(`${t.name}: „${k.name}“ heißt jetzt „${u.umbenennen.nach}“`); k.name = u.umbenennen.nach;
         }
       }
+      // Länderanteile für „ETFs aufteilen“: { isin, name, klassifizierung, stand, quelle, anteile: [{ klasse: "USA" oder "Amerika › USA", anteil: 0.72 }] }
+      const teilAend = [];
+      for (const e of teileListe) {
+        const id = String(e.isin || e.wkn || '').toUpperCase();
+        const wp = Z.daten.wertpapiere.find(w => id && ((w.isin || '').toUpperCase() === id || (w.wkn || '').toUpperCase() === id));
+        const t = kls.find(x => norm(x.name) === norm(e.klassifizierung));
+        if (!wp || !t) { probleme.push(`${e.name || id}: ${!wp ? 'Wertpapier nicht gefunden' : `Klassifizierung „${e.klassifizierung}“ fehlt`}`); continue; }
+        const anteile = [];
+        for (const a of e.anteile || []) {
+          const nachPfad = t.klassen.find(x => x.eltern && norm(pfad(t, x)) === norm(a.klasse));
+          const nachName = t.klassen.filter(x => x.eltern && norm(x.name) === norm(a.klasse));
+          const k = nachPfad || (nachName.length === 1 ? nachName[0] : null);
+          if (!k || !(a.anteil > 0)) { probleme.push(`${e.name || id}: Land „${a.klasse}“ nicht gefunden`); continue; }
+          anteile.push({ klasse: k.id, anteil: a.anteil, name: k.name });
+        }
+        if (!anteile.length) continue;
+        const summe = anteile.reduce((s, a) => s + a.anteil, 0);
+        if (summe > 1.0001) { probleme.push(`${e.name || id}: Anteile ergeben zusammen mehr als 100 %`); continue; }
+        teilAend.push({ wp, t, a: { stand: e.stand || '', quelle: e.quelle || '', anteile: anteile.map(({ klasse, anteil }) => ({ klasse, anteil })) },
+          text: `${wp.name}: ${anteile.map(a => `${a.name} ${proz(a.anteil, false)}`).join(', ')}, übrige ${proz(Math.max(0, 1 - summe), false)}${e.stand ? ' (Stand ' + e.stand + ')' : ''}` });
+      }
       for (const e of liste) {
         const id = String(e.isin || e.wkn || '').toUpperCase();
         const wp = Z.daten.wertpapiere.find(w => id && ((w.isin || '').toUpperCase() === id || (w.wkn || '').toUpperCase() === id));
@@ -2014,10 +2046,11 @@
         if (bisher.length === 1 && bisher[0] === k && k.zuordnungen.find(z => z.wp === wp.id).gewicht === 1) continue;
         aend.push({ wp, t, k, bisher: bisher.map(x => pfad(t, x)).join(', ') });
       }
-      if (!aend.length && !umbau.length) { alert(probleme.length ? 'Nichts zu ändern.\n\n' + probleme.join('\n') : 'Nichts zu ändern – alle Zuordnungen stimmen schon.'); return; }
+      if (!aend.length && !umbau.length && !teilAend.length) { alert(probleme.length ? 'Nichts zu ändern.\n\n' + probleme.join('\n') : 'Nichts zu ändern – alle Zuordnungen stimmen schon.'); return; }
       const f = document.createElement('dialog'); f.className = 'fenster';
       f.innerHTML = `<form method="dialog"><div class="fkopf"><h2>Zuordnungen übernehmen</h2></div>
-        ${umbau.length ? `<p style="margin-top:0"><b>Umbau:</b><br>${umbau.map(esc).join('<br>')}</p>` : ''}<p class="leise" style="margin-top:0">Aus „${esc(datei.name)}“: ${aend.length} Änderungen bei Zuordnungen. Gespeichert wird erst mit „Übernehmen“; der alte Stand wird vorher gesichert.</p>
+        ${umbau.length ? `<p style="margin-top:0"><b>Umbau:</b><br>${umbau.map(esc).join('<br>')}</p>` : ''}
+        ${teilAend.length ? `<p style="margin-top:0"><b>Länderanteile für „ETFs aufteilen“:</b><br>${teilAend.map(x => esc(x.text)).join('<br>')}</p>` : ''}<p class="leise" style="margin-top:0">Aus „${esc(datei.name)}“: ${aend.length ? aend.length + ' Änderungen bei Zuordnungen.' : 'keine Änderungen bei Zuordnungen.'} Gespeichert wird erst mit „Übernehmen“; der alte Stand wird vorher gesichert.</p>
         ${aend.length ? `<div class="tabelle-rahmen" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Wertpapier</th><th>Klassifizierung</th><th>Bisher</th><th>Neu</th></tr></thead><tbody>
         ${aend.map(a => `<tr><td class="name">${esc(a.wp.name)}</td><td>${esc(a.t.name)}</td><td class="leise">${esc(a.bisher || '–')}</td><td><b>${esc(pfad(a.t, a.k))}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
         ${probleme.length ? `<p class="neg klein">Nicht übernommen:<br>${probleme.map(esc).join('<br>')}</p>` : ''}
@@ -2026,9 +2059,11 @@
       f.querySelector('form').onsubmit = async ev => {
         ev.preventDefault();
         for (const a of aend) { a.t.klassen.forEach(x => { x.zuordnungen = (x.zuordnungen || []).filter(z => z.wp !== a.wp.id); }); (a.k.zuordnungen ||= []).push({ wp: a.wp.id, gewicht: 1 }); }
-        const d = { ...Z.daten, klassifizierungen: kls };
+        const wps = Z.daten.wertpapiere.map(w => { const x = teilAend.filter(a => a.wp === w); if (!x.length) return w;
+          const n = { ...w, aufteilungen: { ...(w.aufteilungen || {}) } }; x.forEach(a => { n.aufteilungen[a.t.name] = a.a; }); return n; });
+        const d = { ...Z.daten, klassifizierungen: kls, wertpapiere: wps };
         f.querySelector('[value="ok"]').disabled = true;
-        try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung(umbau.length ? `Umbau und ${aend.length} Zuordnungen übernommen.` : `${aend.length} Zuordnungen übernommen.`); if (fertig) fertig(); }
+        try { await Ablage.speichern(Z.profil, d); datenSetzen(d); f.close(); meldung([umbau.length ? 'Umbau' : '', aend.length ? `${aend.length} Zuordnungen` : '', teilAend.length ? `Länderanteile für ${teilAend.length} ETFs` : ''].filter(Boolean).join(', ') + ' übernommen.'); if (fertig) fertig(); }
         catch (err) { f.querySelector('[value="ok"]').disabled = false; fehlerZeigen(err); }
       };
       f.showModal();
