@@ -265,7 +265,13 @@
   const FK = new Map(); let fkNr = 0, fkAktiv = null;
   function fkHtml(svg, d) {
     const id = 'fk' + (++fkNr); FK.set(id, d); if (FK.size > 40) FK.delete(FK.keys().next().value);
-    return `<div class="fk" data-fk="${id}">${svg}<div class="fk-linie" hidden></div><div class="fk-punkt" hidden></div><div class="fk-box" hidden></div></div>`;
+    // Achsenbeschriftung als normale Schrift darüber: das SVG wird in die Breite gezogen und würde sie sonst verzerren
+    const beschr = [];
+    svg = svg.replace(/<text x="([-\d.e]+)" y="([-\d.e]+)"([^>]*)>([^<]*)<\/text>/g, (_, x, y, attr, txt) => {
+      const anker = /text-anchor="end"/.test(attr) ? ' e' : /text-anchor="middle"/.test(attr) ? ' m' : '';
+      beschr.push(`<span class="fk-t${anker}" style="left:${(x / d.B * 100).toFixed(3)}%;top:${(y / d.H * 100).toFixed(3)}%">${txt}</span>`); return '';
+    });
+    return `<div class="fk" data-fk="${id}">${svg}${beschr.join('')}<div class="fk-linie" hidden></div><div class="fk-punkt" hidden></div><div class="fk-box" hidden></div></div>`;
   }
   function fkVerstecken() {
     if (!fkAktiv) return;
@@ -1098,7 +1104,7 @@
       ${lose.length ? postenTabelle('wpPosten', lose, false, sum) : '<p class="leise">Kein Bestand mehr.</p>'}
       ${lose.length ? verkaufVorschauHtml(depotsMit) : ''}
       <h2>Buchungen</h2>
-      ${buchungenTabelle('wpBuch', buchungen, false)}`;
+      ${buchungenTabelle('wpBuch', buchungen, false, undefined, undefined, true)}`;
     if (lose.length) verkaufVorschauVerbinden(id, alle);
     $('#wpName').onclick = () => wpDialog(w, () => zeigen());
     zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
@@ -1270,7 +1276,32 @@
 
   const ARTNAME = { kauf: 'Kauf', verkauf: 'Verkauf', umbuchung: 'Depotwechsel', kontoumbuchung: 'Umbuchung',
     einlage: 'Einlage', entnahme: 'Entnahme', dividende: 'Dividende', zinsen: 'Zinsen', zinsbelastung: 'Zinsbelastung', steuer: 'Steuer', steuererstattung: 'Steuererstattung', gebuehr: 'Gebühr', gebuehrenerstattung: 'Gebührenerstattung' };
-  function buchungenTabelle(name, liste, mitWp, fuellen, loeschbar) {
+  /** Ergebnis je Verkauf (FIFO): welche Käufe weggingen, was sie gekostet und gebracht haben – Schlüssel = Buchungs-ID des Verkaufs */
+  function verkaufsErgebnisse() {
+    const m = new Map(), heute = R.epoch(new Date().toISOString().slice(0, 10));
+    for (const t of R.durchrechnen(Z.daten, '9999-12-31').verkauft) {
+      if (!m.has(t.verkaufId)) m.set(t.verkaufId, { stueck: 0, kosten: 0, erloes: 0, dividenden: 0, abgaben: 0, tage: 0, erster: t.datum });
+      const e = m.get(t.verkaufId);
+      e.stueck += t.stueck; e.kosten += t.kosten; e.erloes += t.erloes; e.dividenden += t.dividenden || 0; e.abgaben += t.abgaben || 0;
+      e.tage += t.stueck * (R.epoch(t.verkaufDatum) - R.epoch(t.datum)); if (t.datum < e.erster) e.erster = t.datum;
+    }
+    for (const e of m.values()) { e.kursgewinn = e.erloes - e.kosten; e.gesamt = e.kursgewinn + e.dividenden + e.abgaben; e.jahre = e.stueck ? e.tage / e.stueck / 365.25 : 0; }
+    return m;
+  }
+  function buchungenTabelle(name, liste, mitWp, fuellen, loeschbar, mitErgebnis) {
+    const vk = mitErgebnis ? verkaufsErgebnisse() : null, e = r => vk && vk.get(r.id);
+    const gz = (f, prozent) => r => { const x = e(r); if (!x) return ''; const v = f(x); return v == null ? '' : prozent ? proz(v) : eur(v, true); };
+    const ergebnis = vk ? [
+      { id: 'vkKaufwert', t: 'Kaufwert', tip: 'Was du für die verkauften Stücke damals bezahlt hast – inklusive Kaufgebühren.\nDie Bank verkauft immer die ältesten Stücke im Depot zuerst (FIFO).', z: 1, aus: 1, w: r => (e(r) || {}).kosten, a: r => e(r) ? eur(e(r).kosten) : '' },
+      { id: 'vkKaufkurs', t: 'Kaufkurs Ø', tip: 'Zu welchem Kurs du die verkauften Stücke im Durchschnitt gekauft hattest – inklusive Kaufgebühren.', z: 1, aus: 1, w: r => e(r) && e(r).stueck ? e(r).kosten / e(r).stueck : null, a: r => e(r) && e(r).stueck ? eur(e(r).kosten / e(r).stueck) : '' },
+      { id: 'vkKaufdatum', t: 'Gekauft ab', tip: 'Datum des ältesten Kaufs, aus dem die verkauften Stücke stammen.', aus: 1, w: r => (e(r) || {}).erster || '', a: r => e(r) ? datumDE(e(r).erster) : '' },
+      { id: 'vkHalte', t: 'Haltedauer', tip: 'Wie lange du die verkauften Stücke im Durchschnitt besessen hast.', z: 1, aus: 1, w: r => (e(r) || {}).jahre, a: r => e(r) ? dauer(e(r).jahre) : '' },
+      { id: 'vkGewinn', t: 'Gewinn €', tip: 'Was der Verkauf gebracht hat: Erlös nach Gebühren und Steuern minus Kaufwert.\nPlus = mit Gewinn verkauft, Minus = mit Verlust.', z: 1, w: r => (e(r) || {}).kursgewinn, a: gz(x => x.kursgewinn), k: r => e(r) ? farbe(e(r).kursgewinn) : '' },
+      { id: 'vkGewinnProz', t: 'Gewinn %', tip: 'Gewinn des Verkaufs in Prozent vom Kaufwert.', z: 1, w: r => e(r) && e(r).kosten ? e(r).kursgewinn / e(r).kosten : null, a: gz(x => x.kosten ? x.kursgewinn / x.kosten : null, true), k: r => e(r) ? farbe(e(r).kursgewinn) : '' },
+      { id: 'vkDiv', t: 'Dividenden', tip: 'Dividenden, die die verkauften Stücke während der Haltezeit gebracht haben (netto).', z: 1, aus: 1, w: r => (e(r) || {}).dividenden, a: r => e(r) && e(r).dividenden ? eur(e(r).dividenden) : '' },
+      { id: 'vkGesamt', t: 'Gesamt €', tip: 'Was dir die verkauften Stücke unterm Strich gebracht haben: Gewinn aus dem Verkauf plus Dividenden, abzüglich sonstiger Steuern und Gebühren (z. B. Vorabpauschale).', z: 1, w: r => (e(r) || {}).gesamt, a: gz(x => x.gesamt), k: r => e(r) ? farbe(e(r).gesamt) : '' },
+      { id: 'vkGesamtProz', t: 'Gesamt %', tip: 'Gesamtergebnis der verkauften Stücke in Prozent vom Kaufwert.', z: 1, aus: 1, w: r => e(r) && e(r).kosten ? e(r).gesamt / e(r).kosten : null, a: gz(x => x.kosten ? x.gesamt / x.kosten : null, true), k: r => e(r) ? farbe(e(r).gesamt) : '' }
+    ] : [];
     return tabelle(name, [
       { t: 'Datum', tip: 'Tag der Buchung.', w: r => r.datum + r.zeit, a: r => datumDE(r.datum) },
       { t: 'Art', tip: 'Was gebucht wurde: Kauf, Verkauf, Dividende, Steuer …', w: r => ARTNAME[r.art] || r.art },
@@ -1279,6 +1310,7 @@
       { t: 'Betrag', tip: 'Bei Kauf: was dir insgesamt abgebucht wurde, inklusive Gebühren.\nBei Verkauf und Dividende: was dir gutgeschrieben wurde, nach Gebühren und Steuern.', z: 1, w: r => r.betrag, a: r => eur(r.betrag) },
       { t: 'Gebühren', tip: 'Gebühren der Bank für diese Buchung (sind im Betrag schon enthalten).', z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren ? eur(r.gebuehren) : '' },
       { t: 'Steuern', tip: 'Einbehaltene Steuern für diese Buchung (sind im Betrag schon berücksichtigt).', z: 1, pc: 1, w: r => r.steuern, a: r => r.steuern ? eur(r.steuern) : '' },
+      ...ergebnis,
       { t: 'Depot / Konto', tip: 'Depot bzw. Konto, in dem gebucht wurde.', pc: 1, w: r => r.depot ? depotName(r.depot) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
       { t: 'Notiz', tip: 'Eigene Notiz bzw. Herkunft der Buchung (z. B. Auftragsnummer oder PDF-Datei).', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' },
       ...(loeschbar ? [{ t: '', id: '_aktion', fest: 1, w: () => '', k: () => 'aktionen', a: r => `<button class="weg" data-bbearb="${esc(r.id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten">✎</button><button class="weg rot" data-bweg="${esc(r.id)}" title="Buchung löschen" aria-label="Buchung löschen">✕</button>` }] : [])

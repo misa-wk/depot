@@ -374,3 +374,8 @@ ol.anleitung li { margin-bottom: 4px; }
 .fk-box .z b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .fk-marken { margin-top: 5px; padding-top: 5px; border-top: 1px solid #333; display: flex; flex-direction: column; gap: 4px; }
 .fk-marken > div { border-left: 3px solid; padding-left: 6px; white-space: pre-line; color: #cfcfcf; }
+/* Achsenbeschriftung der Diagramme (HTML statt SVG-Text, damit sie nicht verzerrt) */
+.fk svg line { vector-effect: non-scaling-stroke; }
+.fk-t { position: absolute; font-size: 11px; line-height: 1; color: #8a8a8a; white-space: nowrap; pointer-events: none; transform: translateY(-85%); font-variant-numeric: tabular-nums; }
+.fk-t.e { transform: translate(-100%, -85%); }
+.fk-t.m { transform: translate(-50%, -85%); }
