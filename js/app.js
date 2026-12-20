@@ -1834,7 +1834,7 @@
     liste(wurzel, 0);
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Klassifizierung</h1>
       <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Aufteilung</span>${tx.map((x, i) => `<button data-kl-nr="${i}" class="${i === nr ? 'aktiv' : ''}">${esc(x.name)}</button>`).join('')}</div>
-      ${mitTeilen ? `<button id="klTeilen" class="${aufteilen ? 'aktiv' : ''}" title="${esc('Zeigt weltweit anlegende ETFs und Fonds aufgeteilt auf die Länder, in die sie investieren – nach den letzten Angaben der Anbieter.\nWas keinem der größten Länder zugeordnet ist, bleibt als „übrige Länder“ an der bisherigen Stelle.')}">ETFs aufteilen</button>` : ''}
+      ${mitTeilen ? `<div class="zeitwahl" style="margin:0" title="${esc('„Nach Ländern“ zeigt weltweit anlegende ETFs und Fonds aufgeteilt auf die Länder, in die sie investieren – nach den letzten Angaben der Anbieter.\nWas keinem der größten Länder zugeordnet ist, bleibt als „übrige Länder“ an der bisherigen Stelle.')}"><span class="leise klein zw-titel">ETFs</span><button data-klteilen="0" class="${aufteilen ? '' : 'aktiv'}">Als Ganzes</button><button data-klteilen="1" class="${aufteilen ? 'aktiv' : ''}">Nach Ländern</button></div>` : ''}
       ${depotWahlHtml()}</div>
       <div class="kl-flaeche"><div class="karte kl-diagramm">${svg}</div>
       <div class="tabelle-rahmen kl-tabelle"><table><thead><tr><th>${esc(t.name)}</th><th class="z">Wert</th><th class="z">Anteil</th><th class="z nurpc" title="Kursgewinn der heutigen Stücke (ohne Dividenden)">Gewinn €</th></tr></thead>
@@ -1844,7 +1844,7 @@
     document.querySelectorAll('tr[data-href]').forEach(r => r.onclick = () => { location.hash = r.dataset.href; });
     $('#klNeu').onclick = () => dateiWaehlen(async b => { await klassenUebernehmen(b); klassen(arg); });
     $('#klDatei').onclick = () => zuordnungenAusDatei(() => klassen(arg));
-    if ($('#klTeilen')) $('#klTeilen').onclick = () => { localStorage.setItem('depot.klAufteilen', aufteilen ? '0' : '1'); klassen(arg); };
+    document.querySelectorAll('[data-klteilen]').forEach(b => b.onclick = () => { localStorage.setItem('depot.klAufteilen', b.dataset.klteilen); klassen(arg); });
     zeitwahlVerbinden();
   }
 
