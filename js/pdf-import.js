@@ -80,7 +80,9 @@
       const m = kopf.match(/^(.+) (\S{6}) ([A-Z]{2}[A-Z0-9]{9}\d)$/) || [];
       const stueck = de(finde(t, /\nST ([\d.,]+)/));
       const kurswert = de(finde(t, /Kurswert (?:EUR )?([\d.]+,\d{2})/));
-      const { gebuehren, steuern } = abzuege(zeilen, /^Kurswert/, /^(zulasten|zugunsten|Wert \d)/i);
+      let { gebuehren, steuern } = abzuege(zeilen, /^Kurswert/, /^(zulasten|zugunsten|Wert \d)/i);
+      // Fonds (z. B. Nettoinventarwert statt Kurswert): Steuerzeilen „abzgl. Kapitalertragssteuer …“ direkt lesen
+      if (!steuern) steuern = rund(zeilen.filter(z => /^abzgl\. (Kapitalertrag|Solidarit|Kirchensteuer)/i.test(z)).reduce((s, z) => s + (betragAmEnde(z) || 0), 0));
       let betrag = de(finde(t, /(?:zulasten|zugunsten) Konto-Nr\. \d+ ([\d.]+,\d{2}) EUR/)) || de(finde(t, /\nWert \d\d\.\d\d\.\d{4} EUR ([\d.]+,\d{2})/));
       const kauf = order[1] === 'KAUF';
       if (!betrag && kurswert != null) betrag = kauf ? kurswert + gebuehren : kurswert - gebuehren - steuern;
@@ -150,7 +152,9 @@
     const wp = t.match(/Wertpapierabrechnung: (Kauf|Verkauf)/);
     if (wp || krypto) {
       const kauf = (wp || krypto)[1] === 'Kauf';
-      const datum = finde(t, /Auftragsdatum:? (\d\d\.\d\d\.\d{4})/), zeit = finde(t, /Auftragszeit:? (\d\d:\d\d)/) || '';
+      // Ausführung („STK 17 EUR 132,00 GETTEX - MM Munich 14.11.2025 19:28:23:578“) – bei Limit-Orders später als der Auftrag
+      const ausf = t.match(/\nSTK [\d.,]+ [A-Z]{3} [\d.,]+ [^\n]*?(\d\d\.\d\d\.\d{4}) (\d\d:\d\d)/);
+      const datum = ausf ? ausf[1] : finde(t, /Auftragsdatum:? (\d\d\.\d\d\.\d{4})/), zeit = ausf ? ausf[2] : finde(t, /Auftragszeit:? (\d\d:\d\d)/) || '';
       const stk = t.match(/\nSTK ([\d.,]+) (.+?) EUR ([\d.]+,\d+)\n/);
       const { gebuehren, steuern } = abzuege(zeilen, /^Kurswert/, /^Zu (Lasten|Gunsten)/);
       const kurswert = de(finde(t, /Kurswert EUR ([\d.]+,\d{2})/));

@@ -32,6 +32,7 @@
     const m = $('#meldung'); m.textContent = text; m.classList.add('sichtbar');
     clearTimeout(meldung.t); meldung.t = setTimeout(() => m.classList.remove('sichtbar'), 3500);
   }
+  document.addEventListener('click', e => { const k = e.target.closest && e.target.closest('[data-zu]'); if (k) { const dlg = k.closest('dialog'); if (dlg) dlg.close(); } });
   function fehlerZeigen(e) {
     console.error(e);
     alert(e.name === 'KonfliktFehler' ? 'Ein anderes Gerät hat inzwischen gespeichert. Die App lädt den neuen Stand – bitte danach noch einmal.' : e.message);
@@ -1104,9 +1105,10 @@
       ${lose.length ? postenTabelle('wpPosten', lose, false, sum) : '<p class="leise">Kein Bestand mehr.</p>'}
       ${lose.length ? verkaufVorschauHtml(depotsMit) : ''}
       <h2>Buchungen</h2>
-      ${buchungenTabelle('wpBuch', buchungen, false, undefined, undefined, true)}`;
+      ${buchungenTabelle('wpBuch', buchungen, false, undefined, true, true)}`;
     if (lose.length) verkaufVorschauVerbinden(id, alle);
     $('#wpName').onclick = () => wpDialog(w, () => zeigen());
+    buchungAktionenVerbinden();
     zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 
@@ -1165,7 +1167,7 @@
       <h3 class="w-kl-titel">Klassifizierung</h3>
       <div class="maske" id="wKl"></div>
       <p class="fehler minus" hidden></p>
-      <div class="zeile knoepfe"><span style="flex:1"></span><button value="abbruch" formnovalidate>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
+      <div class="zeile knoepfe"><span style="flex:1"></span><button type="button" value="abbruch" data-zu>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
     </form>`;
     document.body.appendChild(f);
     const form = f.querySelector('form'), fehler = f.querySelector('.fehler');
@@ -1367,7 +1369,7 @@
       </div>
       <p class="fehler minus" hidden></p>
       <div class="zeile knoepfe">${istNeu ? '' : '<button type="button" class="rot" data-x="weg">Löschen</button>'}<span style="flex:1"></span>
-        <button value="abbruch" formnovalidate>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
+        <button type="button" value="abbruch" data-zu>Abbrechen</button><button value="ok" class="haupt">Speichern</button></div>
     </form>`;
     document.body.appendChild(f);
     const form = f.querySelector('form'), fehler = f.querySelector('.fehler'), el = n => form.elements[n];
