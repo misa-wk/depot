@@ -1268,12 +1268,12 @@
     rechnen();
   }
 
-  const ARTNAME = { kauf: 'Kauf', verkauf: 'Verkauf', einlieferung: 'Einlieferung', auslieferung: 'Auslieferung', umbuchung: 'Depotwechsel', kontoumbuchung: 'Umbuchung',
+  const ARTNAME = { kauf: 'Kauf', verkauf: 'Verkauf', umbuchung: 'Depotwechsel', kontoumbuchung: 'Umbuchung',
     einlage: 'Einlage', entnahme: 'Entnahme', dividende: 'Dividende', zinsen: 'Zinsen', zinsbelastung: 'Zinsbelastung', steuer: 'Steuer', steuererstattung: 'Steuererstattung', gebuehr: 'Gebühr', gebuehrenerstattung: 'Gebührenerstattung' };
   function buchungenTabelle(name, liste, mitWp, fuellen, loeschbar) {
     return tabelle(name, [
       { t: 'Datum', tip: 'Tag der Buchung.', w: r => r.datum + r.zeit, a: r => datumDE(r.datum) },
-      { t: 'Art', tip: 'Was gebucht wurde: Kauf, Verkauf, Dividende, Steuer …\nEinlieferung/Auslieferung = Stücke kamen ohne Kauf ins Depot bzw. gingen ohne Verkauf hinaus (z. B. Übertrag).', w: r => ARTNAME[r.art] || r.art },
+      { t: 'Art', tip: 'Was gebucht wurde: Kauf, Verkauf, Dividende, Steuer …', w: r => ARTNAME[r.art] || r.art },
       ...(mitWp ? [{ t: 'Wertpapier', tip: 'Zu welchem Wertpapier die Buchung gehört.', w: r => r.wp ? wpName(r.wp) : '', k: () => 'name' }] : []),
       { t: 'Stück', tip: 'Gekaufte bzw. verkaufte Stücke – bei Dividenden die Stücke, für die gezahlt wurde.', z: 1, w: r => r.stueck || 0, a: r => r.stueck ? stk(r.stueck) : '' },
       { t: 'Betrag', tip: 'Bei Kauf: was dir insgesamt abgebucht wurde, inklusive Gebühren.\nBei Verkauf und Dividende: was dir gutgeschrieben wurde, nach Gebühren und Steuern.', z: 1, w: r => r.betrag, a: r => eur(r.betrag) },
@@ -1310,7 +1310,7 @@
     const wps = Z.daten.wertpapiere.filter(w => !w.inaktiv || w.id === b.wp).map(w => [w.id, w.name + (w.isin ? ' (' + w.isin + ')' : '')]).sort((a, c) => a[1].localeCompare(c[1], 'de'));
     const deps = Z.daten.depots.filter(d => !d.inaktiv || d.id === b.depot).map(d => [d.id, d.name]);
     wps.push(['+wp', '＋ Neues Wertpapier …']); deps.push(['+dep', '＋ Neues Depot …']);
-    const arten = Object.entries(ARTNAME).filter(([k]) => b.wp || istNeu ? ['kauf', 'verkauf', 'einlieferung', 'auslieferung', 'dividende', 'umbuchung'].includes(k) : true);
+    const arten = Object.entries(ARTNAME).filter(([k]) => b.wp || istNeu ? ['kauf', 'verkauf', 'dividende', 'umbuchung'].includes(k) : true);
     // Aufbau wie in Portfolio Performance: Stück × Kurs = Kurswert, + Gebühren, + Steuern = Belastung (bzw. − … = Gutschrift)
     const mitWp = !!(b.wp || !b.konto);
     const plus = a => a === 'kauf' || a === 'einlieferung';   // Kosten kommen dazu; sonst gehen sie ab
@@ -2070,6 +2070,8 @@
     window.KURSDIENST_SCHLUESSEL = kd ? (kd.schluessel || '') : '';
   }
   function datenSetzen(d) {
+    // Einlieferung/Auslieferung (aus Portfolio Performance) heißen in der App Kauf/Verkauf – gerechnet wird ohnehin gleich
+    for (const b of d.buchungen || []) { if (b.art === 'einlieferung') b.art = 'kauf'; else if (b.art === 'auslieferung') b.art = 'verkauf'; }
     Z.daten = d;
     kursdienstSetzen(d);
     Z.wpCache = new Map(d.wertpapiere.map(w => [w.id, w]));

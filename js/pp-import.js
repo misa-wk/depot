@@ -107,7 +107,8 @@
 
   // ---------- Umwandeln in den Datenbestand der Depot-App ----------
   // Portfolio Performance: Beträge in Cent (×100), Stück ×10^8, Kurse ×10^8
-  const ART = ['kauf', 'verkauf', 'einlieferung', 'auslieferung', 'umbuchung', 'kontoumbuchung', 'einlage', 'entnahme',
+  // Einlieferung/Auslieferung aus PP werden wie Kauf/Verkauf gerechnet und heißen in der App auch so
+  const ART = ['kauf', 'verkauf', 'kauf', 'verkauf', 'umbuchung', 'kontoumbuchung', 'einlage', 'entnahme',
     'dividende', 'zinsen', 'zinsbelastung', 'steuer', 'steuererstattung', 'gebuehr', 'gebuehrenerstattung'];
   const KONTO_ARTEN = ['einlage', 'entnahme', 'kontoumbuchung'];
   const tag = epochTag => new Date(epochTag * 86400000).toISOString().slice(0, 10);
