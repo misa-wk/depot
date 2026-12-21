@@ -49,10 +49,10 @@ async function kurs(kuerzel) {
 async function verlauf(kuerzel, von) {
   const start = Math.floor(Date.parse(von + 'T00:00:00Z') / 1000), ende = Math.floor(Date.now() / 1000);
   const e = await chart(kuerzel, `period1=${start}&period2=${ende}&interval=1d`);
-  const t = e.timestamp || [], c = (e.indicators.quote[0].close || []);
-  const d = [], k = [];
-  t.forEach((s, i) => { if (c[i] != null) { d.push(new Date((s + (e.meta.gmtoffset || 0)) * 1000).toISOString().slice(0, 10)); k.push(c[i]); } });
-  return { kuerzel, waehrung: e.meta.currency, d, k };
+  const q = e.indicators.quote[0] || {}, t = e.timestamp || [], c = q.close || [], hh = q.high || [], ll = q.low || [];
+  const d = [], k = [], h = [], l = [];   // h/l: Tageshoch/-tief (für die Elliott-Analyse)
+  t.forEach((s, i) => { if (c[i] != null) { d.push(new Date((s + (e.meta.gmtoffset || 0)) * 1000).toISOString().slice(0, 10)); k.push(c[i]); h.push(hh[i] ?? c[i]); l.push(ll[i] ?? c[i]); } });
+  return { kuerzel, waehrung: e.meta.currency, d, k, h, l };
 }
 
 // Tagesverlauf des letzten Handelstags in 5-Minuten-Schritten (für das 1-Tag-Diagramm)

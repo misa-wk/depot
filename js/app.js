@@ -1102,7 +1102,7 @@
         <div class="kachel"><div class="titel">Gewinn seit Kauf</div><div class="wert ${farbe(sum(p => p.gewinn))}">${eur(sum(p => p.gewinn), true)}</div><div class="unter">${proz(sum(p => p.kosten) ? sum(p => p.gewinn) / sum(p => p.kosten) : null)} · Dividenden ${eur(sum(p => p.dividenden))}${Math.abs(sum(p => p.abgaben || 0)) > 0.005 ? ' · Steuern/Gebühren ' + eur(sum(p => p.abgaben || 0), true) : ''}</div></div>
         <div class="kachel"><div class="titel">Gewinn im Zeitraum</div><div class="wert ${farbe(sum(p => p.zrGewinn))}">${eur(sum(p => p.zrGewinn), true)}</div><div class="unter">nur heutiger Bestand</div></div>
       </div>
-      ${kursPunkte.length > 1 ? `<h2>Kursverlauf</h2><div class="karte diagramm">${diagramm(kursPunkte, { kurs: true, art: 'wp', linien: diaLinien, marken: diaMarken })}</div>` : ''}
+      ${kursPunkte.length > 1 ? `<h2>Kursverlauf <a href="#elliott/${encodeURIComponent('wp:' + id)}" class="klein el-link" title="Elliott-Wellen-Analyse für dieses Wertpapier öffnen">Elliott-Analyse ›</a></h2><div class="karte diagramm">${diagramm(kursPunkte, { kurs: true, art: 'wp', linien: diaLinien, marken: diaMarken })}</div>` : ''}
       <h2>Jeder einzelne Kauf</h2>
       ${lose.length ? postenTabelle('wpPosten', lose, false, sum) : '<p class="leise">Kein Bestand mehr.</p>'}
       ${lose.length ? verkaufVorschauHtml(depotsMit) : ''}
@@ -2207,6 +2207,7 @@
         case 'klassen': klassen(arg); break;
         case 'einstellungen': einstellungen(); break;
         case 'import': importAnsicht(); break;
+        case 'elliott': ElliottAnsicht.zeigen(arg, { Z, esc, meldung, fehlerZeigen, inhalt, neueId }); break;
         default: uebersicht();
       }
     } catch (e) { console.error(e); inhalt().innerHTML = `<p class="warnung">Fehler: ${esc(e.message)}</p>`; }

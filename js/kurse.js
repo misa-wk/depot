@@ -131,5 +131,12 @@
     return r;
   }
 
-  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf };
+  /** Langer Tagesverlauf in Börsenwährung (für die Elliott-Analyse): { kuerzel, waehrung, d: ['JJJJ-MM-TT'], k: [Kurs] } */
+  async function verlauf(kuerzel, von = '1970-01-01') {
+    const j = await holen('/verlauf?s=' + encodeURIComponent(kuerzel) + '&von=' + von);
+    if (!j.d || !j.d.length) throw new Error(`Für „${kuerzel}“ liefert der Kursdienst keinen Verlauf.`);
+    return j;
+  }
+
+  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf, verlauf };
 })(window);

@@ -177,6 +177,32 @@
       return q;
     },
 
+    /**
+     * Elliott-Zählungen: eigene kleine Datei elliott.json im Ordner des Datenbestands (nicht in depot.json,
+     * damit häufiges Zählen die Sicherungen von depot.json nicht verdrängt). Kopie im Browser unter „elliott:<id>“.
+     */
+    async elliottLaden(p) {
+      const k = 'elliott:' + p.id, c = (await cacheLesen(k)) || null;
+      if (p.quelle !== 'onedrive') return (c && c.daten) || {};
+      try {
+        const s = await OD().stand(p.ordner + '/elliott.json');
+        if (c && 'stand' in c && c.stand === s) return c.daten || {};
+        let daten = {};
+        if (s) { const f = await OD().lesen(p.ordner + '/elliott.json'); daten = JSON.parse(f.text); await cacheSchreiben(k, { daten, stand: f.cTag }); }
+        else await cacheSchreiben(k, { daten, stand: null });
+        return daten;
+      } catch (e) {
+        if (e.name === 'NetzFehler' && c) return c.daten || {};
+        throw e;
+      }
+    },
+    async elliottSpeichern(p, daten) {
+      const k = 'elliott:' + p.id, c = (await cacheLesen(k)) || {};
+      let stand = c.stand;
+      if (p.quelle === 'onedrive') stand = await OD().schreiben(p.ordner + '/elliott.json', JSON.stringify(daten), 'stand' in c ? c.stand : undefined);
+      await cacheSchreiben(k, { daten, stand });
+    },
+
     sicherungen: p => OD().sicherungen(p.ordner),
     async sicherungLaden(p, name) {
       const f = await OD().lesen(p.ordner + '/sicherungen/' + name);
