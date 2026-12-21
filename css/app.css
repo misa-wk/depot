@@ -450,3 +450,9 @@ ol.anleitung li { margin-bottom: 4px; }
 .el-leisten { display: flex; flex-wrap: wrap; gap: 0 18px; align-items: center; }
 .el-leisten .zeitwahl { margin-bottom: 10px; }
 .el-leisten .el-schalter:first-child { margin-left: 0; }
+
+.el-klar { margin-bottom: 14px; }
+.el-klar h3 { margin: 0 0 8px; font-size: 15px; }
+.el-klar p { margin: 4px 0; line-height: 1.45; }
+.el-klar .el-k-alt { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--linie); }
+.el-herkunft { font-size: 11px; color: var(--leise); border: 1px solid var(--linie); border-radius: 8px; padding: 0 6px; }

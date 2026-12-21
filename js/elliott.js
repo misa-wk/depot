@@ -1,5 +1,5 @@
 /*
- * Elliott-Wellen – Rechenkern (Stufe 1: der Nutzer zählt, die App prüft und rechnet).
+ * Elliott-Wellen – Rechenkern (Stufe 2: die App zählt selbst, prüft und rechnet; eigene Zählungen bleiben möglich).
  *  - Wellengrade und Beschriftung, Muster (Impuls, Diagonalen, ZigZag, Flat, Kombinationen, Dreieck)
  *  - Regelprüfung einer Zählung: harte Regeln (Verstoß = Zählung ungültig) und Richtwerte (übliche Fibonacci-Bereiche)
  *  - Zielzone der nächsten Welle, Invalidierung, Einstieg/Stopp, Kursziele, Projektion
@@ -67,7 +67,7 @@
     const hart = (ok, text, tipp) => r.push({ stufe: 'hart', ok: !!ok, text, tipp });
     const info = (text, tipp) => r.push({ stufe: 'info', ok: true, text, tipp });
     const richt = (name, wert, lo, hi, tipp) => r.push({ stufe: 'richt', ok: wert >= lo - 1e-9 && wert <= hi + 1e-9,
-      text: `${name}: ${pz(wert)} (üblich ${bereichText(lo, hi)})`, tipp });
+      text: `${name}: ${pz(wert)} (üblich ${bereichText(lo, hi)})`, tipp, wert, lo, hi });
     // Richtung: Wellen wechseln sich ab
     for (let k = 1; k < m; k++) {
       const soll = k % 2 ? d : -d;
@@ -171,6 +171,8 @@
     const R = (s, e, bereich, kern, stufen, inv) => ({ art: 'ret', idx: [s, e], bereich, kern, stufen, inv });
     const E = (a, b, c, bereich, kern, stufen, inv) => ({ art: 'exp', idx: [a, b, c], bereich, kern, stufen, inv });
     const P = (i, text) => ({ punkt: i, text });
+    // Nach abgeschlossener A-B-C-Korrektur: der übergeordnete Trend setzt sich fort, zuerst zurück zum Start von A
+    const NACH_KORR = R(0, 3, [0.618, 1], [0.786, 1], [0.382, 0.618, 0.786, 1, 1.272, 1.618], P(3, 'Ende von C'));
     switch (muster) {
       case 'impuls':
         if (m === 2) return R(0, 1, [0.5, 0.786], [0.618, 0.786], [0.382, 0.5, 0.618, 0.786, 0.887], P(0, 'Start von Welle 1'));
@@ -191,10 +193,12 @@
       case 'zigzag':
         if (m === 2) return R(0, 1, [0.382, 0.786], [0.618, 0.618], [0.382, 0.5, 0.618, 0.786, 0.887], P(0, 'Start von A'));
         if (m === 3) return E(0, 1, 2, [0.618, 1.618], [1, 1], [0.618, 1, 1.382, 1.618], P(2, 'Ende von B'));
+        if (m === 4) return NACH_KORR;
         return null;
       case 'flat':
         if (m === 2) return R(0, 1, [0.887, 1.382], [1.382, 1.382], [0.887, 1, 1.236, 1.382, 1.618], { r: 1.618, text: '161,8 % von A' });
-        if (m === 3) return E(0, 1, 2, [0.618, 2.618], [1, 1], [0.618, 1, 1.618, 2.618], P(2, 'Ende von B'));
+        if (m === 3) return E(0, 1, 2, [0.618, 1.618], [1, 1.272], [0.618, 1, 1.272, 1.618, 2.618], P(2, 'Ende von B'));
+        if (m === 4) return NACH_KORR;
         return null;
       case 'wxy': case 'wxyxz':
         if (m === 2) return R(0, 1, [0.382, 0.887], [0.618, 0.618], [0.382, 0.5, 0.618, 0.786, 0.887], { r: 0.887, text: '88,7 % von W' });
@@ -336,5 +340,181 @@
     return r;
   }
 
-  global.Elliott = { GRADE, MUSTER, etikett, werkzeug, regeln, naechste, projektion, kerzen, wendepunkte, ema, macd, rsi, divergenzen, pz };
+  // ---------- Automatische Zählung (Stufe 2) ----------
+  /*
+   * Die App sucht selbst nach Zählungen, die beim aktuellen Kurs enden:
+   *  1. Wendepunkte in mehreren Größen (feine bis grobe Filter) bestimmen.
+   *  2. Rückwärts vom letzten (bzw. vorletzten) Wendepunkt alle Folgen von 3–6 Punkten bilden,
+   *     bei denen jeder Punkt das Extrem zwischen seinen Nachbarn ist.
+   *  3. Jede Folge als Impuls, beendende Diagonale, ZigZag oder Flat prüfen: harte Regeln müssen halten,
+   *     die laufende Welle darf ihre Grenze (z. B. Start von Welle 1) noch nicht verletzt haben.
+   *  4. Bewerten: Nähe zu den üblichen Fibonacci-Verhältnissen, Vollständigkeit des Musters,
+   *     Größe (Zeit und Kursspanne), stimmige Wellendauern. Beste = Primär, eine andere = Alternativ.
+   */
+  const VORRANG = { impuls: { 6: 1, 5: 0.95, 4: 0.9, 3: 0.65 }, diag_e: { 6: 0.62 }, zigzag: { 4: 0.85, 3: 0.62 }, flat: { 4: 0.74, 3: 0.52 } };
+  function gradFuer(tage) {
+    const j = tage / 365.25;
+    return j >= 25 ? 1 : j >= 8 ? 2 : j >= 2.5 ? 3 : j >= 0.75 ? 4 : j >= 0.2 ? 5 : j >= 0.05 ? 6 : 7;
+  }
+  /** Spannen-Extrem in O(1) (Sparse Table) */
+  function spannen(werte, fn) {
+    const T = [werte.slice()];
+    for (let s = 1; (1 << s) <= werte.length; s++) {
+      const v = T[s - 1], h = 1 << (s - 1), n = [];
+      for (let i = 0; i + (1 << s) <= werte.length; i++) n.push(fn(v[i], v[i + h]));
+      T.push(n);
+    }
+    return (a, b) => { if (a > b) return null; const s = 31 - Math.clz32(b - a + 1); return fn(T[s][a], T[s][b - (1 << s) + 1]); };
+  }
+  function richtNote(r) {
+    const xs = r.filter(x => x.stufe === 'richt');
+    if (!xs.length) return 0.55;
+    return xs.reduce((s, x) => {
+      if (x.ok) return s + 1;
+      const d = x.wert < x.lo ? Math.log(x.lo / Math.max(x.wert, 1e-6)) : Math.log(x.wert / x.hi);
+      return s + Math.exp(-d / 0.3);
+    }, 0) / xs.length;
+  }
+  /** Wellen eines Musters dauern ähnlich lange: keine Welle viel kürzer oder viel länger als die übrigen */
+  function zeitNote(t) {
+    const D = t.slice(1).map((v, i) => Math.max(1, v - t[i])), s = D.slice().sort((a, b) => a - b), med = s[s.length >> 1];
+    return D.reduce((a, d) => { const r = d / med; return a + (r < 0.2 ? r / 0.2 : r > 5 ? 5 / r : 1); }, 0) / D.length;
+  }
+  function zeitOk(t) {
+    const D = t.slice(1).map((v, i) => Math.max(1, v - t[i])), s = D.slice().sort((a, b) => a - b), med = s[s.length >> 1];
+    return D.every(d => d <= 6 * med && d >= med / 6);
+  }
+  /** Darf die laufende Welle (Extrem x nach dem letzten Punkt) noch zur Zählung passen? */
+  function offenOk(muster, P, x, log) {
+    const n = P.length, d = Math.sign(P[1] - P[0]) || 1;
+    if (muster === 'impuls' || muster === 'diag_e') {
+      if (n === 2 || n === 6) return d * (x - P[0]) > 0;        // Welle 2 bzw. Korrektur danach: nicht unter den Start
+      if (n === 4 && muster === 'impuls') return d * (x - P[1]) > 0;   // Welle 4 nicht in Welle 1
+      return true;
+    }
+    if (muster === 'zigzag' && n === 2) return d * (x - P[0]) > 0;
+    if (muster === 'flat' && n === 2) { const f = v => (log ? Math.log(v) : v); return Math.abs(f(x) - f(P[1])) <= 1.618 * Math.abs(f(P[1]) - f(P[0])); }
+    return true;
+  }
+
+  /**
+   * Automatische Zählungen für Kerzen k (ab tStart). Ergebnis: [{muster, grad, punkte, alt, prozent, note, auto:true}]
+   * (höchstens zwei: Primär und Alternativ) – leer, wenn nichts Stimmiges gefunden wird.
+   */
+  function autoZaehlen(kAlle, log, opt = {}) {
+    const i0 = Math.max(0, kAlle.findIndex(x => x.t >= (opt.tStart ?? -Infinity)));
+    const k = kAlle.slice(i0);
+    if (k.length < 25) return [];
+    const ende = k.length - 1, gesamtT = k[ende].t - k[0].t;
+    const lg = !!log && k.every(x => x.l > 0), f = v => (lg ? Math.log(v) : v);
+    const hiIn = spannen(k.map(x => x.h), Math.max), loIn = spannen(k.map(x => x.l), Math.min);
+    const gesamtP = f(hiIn(0, ende)) - f(loIn(0, ende)) || 1;
+    const idxZeit = t => { let a = 0, b = ende; while (a < b) { const m = (a + b) >> 1; if (k[m].t < t) a = m + 1; else b = m; } return a; };
+    const eps = 1e-9, kand = new Map();
+
+    for (const pct of [0.04, 0.06, 0.09, 0.13, 0.19, 0.27, 0.38, 0.55]) {
+      let wp = wendepunkte(k, pct);
+      if (wp.length < 4) continue;
+      if (wp.length > 40) wp = wp.slice(-40);
+      const N = wp.length;
+      const extremOk = (j, links, rechtsI) => wp[j].typ === 'H' ? hiIn(links, rechtsI) <= wp[j].p + eps : loIn(links, rechtsI) >= wp[j].p - eps;
+
+      const bewerten = seq => {
+        const n = seq.length, pts = seq.map(i => ({ t: wp[i].t, p: wp[i].p, typ: wp[i].typ })), P = pts.map(q => q.p);
+        const d = Math.sign(P[1] - P[0]) || 1, span = pts[n - 1].t - pts[0].t;
+        if (span <= 0) return;
+        // Mindestgröße: jede Welle mindestens 2 Kerzen, das Muster mindestens 15 (bei kurzen Reihen weniger)
+        for (let j = 1; j < n; j++) if (wp[seq[j]].i - wp[seq[j - 1]].i < 2) return;
+        if (wp[seq[n - 1]].i - wp[seq[0]].i < Math.min(15, ende / 4)) return;
+        const naechsteRichtung = n % 2 === 1 ? d : -d, li = wp[seq[n - 1]].i;
+        const x = li < ende ? (naechsteRichtung > 0 ? hiIn(li + 1, ende) : loIn(li + 1, ende)) : P[n - 1];
+        for (const muster of Object.keys(VORRANG)) {
+          const b = VORRANG[muster][n]; if (!b) continue;
+          // Start: Extrem auch ein Stück vor der Zählung (Impuls: halbe Länge, Korrektur: ganze Länge davor)
+          const vor = idxZeit(pts[0].t - span * (muster === 'impuls' || muster === 'diag_e' ? 0.5 : 1));
+          const sI = wp[seq[0]].i, s1 = wp[seq[1]].i;
+          if (d > 0 ? loIn(vor, s1) < P[0] - eps : hiIn(vor, s1) > P[0] + eps) continue;
+          if (!offenOk(muster, P, x, lg)) continue;
+          // Korrekturen brauchen eine vorausgehende größere Bewegung, die sie nur teilweise zurücknehmen
+          let kontext = 1;
+          if (muster === 'zigzag' || muster === 'flat') {
+            if (pts[0].t - span < k[0].t) continue;
+            const w0 = idxZeit(pts[0].t - 2 * span);
+            const vorExt = d < 0 ? loIn(w0, sI) : hiIn(w0, sI);
+            const vorAmp = Math.abs(f(P[0]) - f(vorExt));
+            const korrAmp = Math.abs(f(P[0]) - f(d < 0 ? Math.min(...P, x) : Math.max(...P, x)));
+            if (!vorAmp || korrAmp > vorAmp) continue;
+            const rr = korrAmp / vorAmp;
+            kontext = rr >= 0.236 && rr <= 0.786 ? 1 : rr < 0.236 ? rr / 0.236 : (1 - rr) / 0.214;
+          }
+          const z = { muster, grad: gradFuer(span), punkte: pts };
+          const r = regeln(z, lg);
+          if (r.some(q => q.stufe === 'hart' && !q.ok)) continue;
+          // Automatik: Verhältnisse dürfen nicht weit außerhalb des Üblichen liegen, Wellendauern nicht extrem ungleich
+          if (r.some(q => q.stufe === 'richt' && (q.wert < q.lo * 0.5 || q.wert > q.hi * 1.62))) continue;
+          if (!zeitOk(pts.map(q => q.t))) continue;
+          // Läuft die nächste Welle schon deutlich über ihre Zielzone hinaus, ist die Zählung überholt
+          const nx = naechste(z, lg);
+          if (nx && li < ende) {
+            const fern = nx.richtung > 0 ? nx.zone[1] : nx.zone[0], breite = Math.abs(f(nx.zone[1]) - f(nx.zone[0]));
+            if (nx.richtung * (x - fern) > 0 && Math.abs(f(x) - f(fern)) > 0.5 * breite) continue;
+          }
+          const amp = Math.abs(f(Math.max(...P)) - f(Math.min(...P))) / gesamtP;
+          const groesse = 0.5 * Math.sqrt(Math.min(1, span / (gesamtT || 1))) + 0.5 * Math.sqrt(Math.min(1, amp));
+          const note = (0.33 * richtNote(r) + 0.2 * b + 0.3 * groesse + 0.17 * zeitNote(pts.map(q => q.t))) * (0.75 + 0.25 * kontext);
+          const key = muster + ':' + pts.map(q => q.t).join(',');
+          if (!kand.has(key) || kand.get(key).note < note) kand.set(key, { muster, grad: z.grad, punkte: pts, note, richtung: naechsteRichtung, sI });
+        }
+      };
+      const seq = [];
+      const rueck = () => {
+        if (seq.length >= 3) bewerten(seq);
+        if (seq.length === 6) return;
+        const j = seq[0], rechtsI = seq.length > 1 ? wp[seq[1]].i : ende;
+        for (let i = j - 1; i >= 0; i--) {
+          if (wp[i].typ === wp[j].typ) continue;
+          if (!extremOk(j, wp[i].i, rechtsI)) break;   // weiter zurück wird es nur schlimmer
+          seq.unshift(i); rueck(); seq.shift();
+        }
+      };
+      for (const A of [N - 1, N - 2]) { if (A < 2) continue; if (!extremOk(A, wp[A].i, ende)) continue; seq.length = 0; seq.push(A); rueck(); }
+    }
+
+    const liste = [...kand.values()].sort((a, b) => b.note - a.note);
+    if (!liste.length) return [];
+    const p = liste[0];
+    const gleich = (a, b) => a.muster === b.muster && a.punkte.length === b.punkte.length && a.punkte.slice(-2).every((q, i) => q.t === b.punkte.slice(-2)[i].t);
+    const andere = liste.filter(c => !gleich(c, p));
+    const alt = andere.find(c => c.richtung !== p.richtung && c.note >= 0.8 * p.note) || andere[0];
+    const pr = alt ? Math.max(55, Math.min(80, Math.round(p.note / (p.note + alt.note) * 100 / 5) * 5 + 5)) : 75;
+    const r = [{ muster: p.muster, grad: p.grad, punkte: p.punkte, alt: false, prozent: pr, note: p.note, auto: true }];
+    if (alt) r.push({ muster: alt.muster, grad: alt.grad, punkte: alt.punkte, alt: true, prozent: 100 - pr, note: alt.note, auto: true });
+    return r;
+  }
+
+  /** Klartext zu einer Zählung für Einsteiger: [{art:'lage'|'erwartung'|'ungueltig'|'kurs', text}] */
+  function klartext(z, log, kurs, fmt = v => String(v)) {
+    const n = naechste(z, log), m = z.punkte.length, M = MUSTER[z.muster], P = z.punkte.map(q => q.p);
+    const d = Math.sign(P[1] - P[0]) || 1, voll = m - 1 >= M.wellen, lab = i => etikett(z.grad, z.muster, i);
+    const art = M.zahl ? (d > 0 ? 'Aufwärtsbewegung in fünf Wellen (Impuls)' : 'Abwärtsbewegung in fünf Wellen (Impuls)')
+      : (d < 0 ? 'Korrektur nach unten in drei Wellen (A-B-C)' : 'Gegenbewegung nach oben in drei Wellen (A-B-C)');
+    const r = [];
+    r.push({ art: 'lage', text: voll ? `Die ${art} ist nach dieser Zählung abgeschlossen – zuletzt endete Welle ${lab(m - 1)}.${M.zahl ? '' : ' Danach setzt sich nach der Methode die vorherige größere Bewegung fort.'}`
+      : `Der Wert steckt in einer ${art}. Zuletzt endete Welle ${lab(m - 1)}, jetzt läuft Welle ${lab(m)}.` });
+    if (n) {
+      const z0 = n.zone[0], z1 = n.zone[1], F0 = fmt(z0), F1 = fmt(z1);
+      r.push({ art: 'erwartung', seite: n.seite, richtung: n.richtung, zone: n.zone, text: n.seite === 'kauf'
+        ? `Erwartet wird ein Rückgang bis in die Zone ${F0} – ${F1} (Kaufzone). Dort sollte nach der Methode der nächste Anstieg beginnen – ein Bereich zum Kaufen bzw. Nachkaufen.`
+        : `Erwartet wird ein Anstieg bis in die Zone ${F0} – ${F1} (Verkaufszone). Dort ist nach der Methode mit einem Rückschlag zu rechnen – ein Bereich, um Gewinne zu sichern.` });
+      if (kurs != null) {
+        const lage = kurs > z1 ? 'über' : kurs < z0 ? 'unter' : 'in';
+        r.push({ art: 'kurs', lage, text: lage === 'in' ? 'Der Kurs liegt schon in der Zone.' : `Der Kurs liegt noch ${lage} der Zone.` });
+      }
+      const unten = kurs != null ? n.inv.preis < kurs : n.richtung < 0;
+      r.push({ art: 'ungueltig', preis: n.inv.preis, unten, text: `Diese Sicht ist falsch, wenn der Kurs ${unten ? 'unter' : 'über'} ${fmt(n.inv.preis)} ${unten ? 'fällt' : 'steigt'} (${n.inv.text}).` });
+    }
+    return r;
+  }
+
+  global.Elliott = { GRADE, MUSTER, etikett, werkzeug, regeln, naechste, projektion, kerzen, wendepunkte, ema, macd, rsi, divergenzen, pz, autoZaehlen, klartext, gradFuer };
 })(window);

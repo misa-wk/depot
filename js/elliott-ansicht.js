@@ -1,6 +1,6 @@
 /*
- * Elliott-Wellen – Ansicht (Stufe 1, halbautomatisch).
- *  Die App schlägt Wendepunkte vor, der Nutzer setzt die Zählung per Klick; die App prüft die Regeln
+ * Elliott-Wellen – Ansicht (Stufe 2: die App zählt selbst, der Nutzer kann jede Zählung ändern).
+ *  Automatische Primär- und Alternativzählung mit Klartext; eigene Zählungen per Klick; die App prüft die Regeln
  *  und zeichnet Zielzone, Invalidierung und Projektion der nächsten Welle. Dazu MACD und RSI mit Divergenzen.
  *  Zählungen liegen in elliott.json des Datenbestands (Ablage.elliottLaden/-Speichern).
  */
@@ -28,7 +28,8 @@
   function eintrag(key) {
     if (!S.daten.werte[key]) S.daten.werte[key] = { name: wertName(key), zaehlungen: [], ansicht: { ...STD_ANSICHT } };
     const e = S.daten.werte[key];
-    e.ansicht = { ...STD_ANSICHT, ...(e.ansicht || {}) };
+    e.ansicht = e.ansicht || {};   // dasselbe Objekt behalten: die Knöpfe der Leiste halten einen Verweis darauf
+    for (const [k, v] of Object.entries(STD_ANSICHT)) if (e.ansicht[k] === undefined) e.ansicht[k] = v;
     return e;
   }
   function wertName(key) {
@@ -95,12 +96,12 @@
     if (!key) return;
     localStorage.setItem('depot.elliott.wert', key);
     S.ent = eintrag(key);
-    if (!S.aktiv && S.ent.zaehlungen.length) S.aktiv = (S.ent.zaehlungen.find(z => !z.alt) || S.ent.zaehlungen[0]).id;
     $('#elChart').innerHTML = '<p class="laden">Kursverlauf wird geladen …</p>';
     try { S.reihe = await reiheLaden(key); }
     catch (e) { if (nr === S.laeuft) $('#elChart').innerHTML = `<p class="warnung">${esc(e.message)}</p>`; return; }
     if (nr !== S.laeuft || !$('#elChart')) return;
     neuRechnen();
+    autoAktualisieren();
     allesZeichnen();
   }
   const gueltig = key => key.startsWith('y:') ? true : key.startsWith('wp:') && C.Z.wpCache.has(key.slice(3));
@@ -131,6 +132,7 @@
         <label class="el-schalter" title="Einstellung des MACD: schnelle Linie – langsame Linie – Signallinie"><span class="leise klein">MACD</span> <select id="elMacd">${Object.keys(MACD_P).map(k => `<option>${k}</option>`).join('')}</select></label>
       </div></div>
       <div class="karte el-chart-karte"><div id="elChart" class="el-chart"></div></div>
+      <div class="karte el-klar" id="elKlar"></div>
       <div class="el-spalten">
         <div class="karte"><h3>Zählungen</h3><div id="elZaehl"></div></div>
         <div class="karte"><h3>Auswertung</h3><div id="elAus"></div></div>
@@ -160,6 +162,7 @@
     document.querySelectorAll('[data-ebene]').forEach(b => b.classList.toggle('aktiv', b.dataset.ebene === a.ebene));
     document.querySelectorAll('[data-zeit]').forEach(b => b.classList.toggle('aktiv', b.dataset.zeit === a.zeitraum));
     if (neu) neuRechnen();
+    autoAktualisieren();
     allesZeichnen();
     speichern();
   }
@@ -190,9 +193,44 @@
     S.rsi = EL().rsi(c, 14);
   }
   const aktiveZ = () => S.ent && S.ent.zaehlungen.find(z => z.id === S.aktiv) || null;
+  function zeitStart() { const a = S.ent.ansicht, tE = S.k[S.k.length - 1].t; return a.zeitraum === 'alles' ? -Infinity : tE - parseFloat(a.zeitraum) * 365.25; }
+
+  /** Automatische Zählungen neu bestimmen (ersetzt nur automatische, eigene bleiben) */
+  function autoAktualisieren(knopf) {
+    if (!S.ent || !S.k.length) return;
+    const a = S.ent.ansicht, zl = S.ent.zaehlungen, eigene = zl.filter(z => !z.auto), bisher = zl.filter(z => z.auto);
+    let gefunden = [];
+    try { gefunden = EL().autoZaehlen(S.k, a.log, { tStart: zeitStart() }); } catch (e) { console.error(e); }
+    const neu = gefunden.map(z => ({ id: C.neueId(), muster: z.muster, grad: z.grad, alt: z.alt, prozent: z.prozent, null0: false, punkte: z.punkte, waehrung: S.reihe.waehrung, auto: true }));
+    const sig = l => JSON.stringify(l.map(z => [z.muster, z.grad, z.alt, z.prozent, z.punkte.map(p => [p.t, p.p])]));
+    const aktivWarAuto = !S.aktiv || !zl.some(z => z.id === S.aktiv) || bisher.some(z => z.id === S.aktiv);
+    if (sig(bisher) !== sig(neu)) { S.ent.zaehlungen = [...neu, ...eigene]; speichern(); }
+    if (aktivWarAuto) S.aktiv = (S.ent.zaehlungen.find(z => z.auto && !z.alt) || S.ent.zaehlungen[0] || {}).id || null;
+    S.autoLeer = !neu.length;
+    if (knopf) { S.bearbeiten = false; S.ersetzen = null; allesZeichnen(); C.meldung(neu.length ? 'Neu gezählt.' : 'In diesem Zeitraum findet die App keine stimmige Zählung.'); }
+  }
+
+  /** Einschätzung in Worten (für die aktive bzw. erste Primärzählung) */
+  function klarZeigen() {
+    const box = $('#elKlar'); if (!box) return;
+    const zl = S.ent.zaehlungen, E = EL(), a = S.ent.ansicht, letzt = S.k.length ? S.k[S.k.length - 1].c : null;
+    const az = aktiveZ();
+    const prim = (az && az.punkte.length >= 3 ? az : null) || zl.find(z => !z.alt && z.punkte.length >= 3);
+    if (!prim) {
+      box.innerHTML = `<h3>Einschätzung der App</h3><p class="leise">${S.autoLeer ? 'Die App findet in diesem Zeitraum keine stimmige Elliott-Zählung. Probiere einen anderen Zeitraum oder die Zeitebene Tag bzw. Monat.' : 'Noch keine Zählung.'}</p>`;
+      return;
+    }
+    const zweite = zl.find(z => z !== prim && z.punkte.length >= 3 && z.alt !== prim.alt) || zl.find(z => z !== prim && z.punkte.length >= 3);
+    const saetze = z => E.klartext(z, a.log, letzt, fmt);
+    const html = saetze(prim).map(x => x.art === 'erwartung' ? `<p><b class="${x.richtung > 0 ? 'plus' : 'minus'}">${esc(x.text)}</b></p>` : x.art === 'ungueltig' ? `<p class="el-inv-t">${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('');
+    const titel = z => `${z.alt ? 'Alternative' : 'Hauptszenario'}${z.prozent != null ? ' (' + z.prozent + ' %)' : ''}`;
+    box.innerHTML = `<h3>Einschätzung der App <span class="leise klein">${esc(titel(prim))}${prim.auto ? '' : ' · eigene Zählung'}</span></h3>${html}
+      ${zweite ? `<p class="leise el-k-alt"><b>${esc(titel(zweite))}:</b> ${esc(saetze(zweite).filter(x => x.art !== 'kurs').map(x => x.text).join(' '))}</p>` : ''}
+      <p class="leise klein">Automatische Zählung nach den Regeln der Elliott-Methode – eine Möglichkeit von mehreren, keine Anlageempfehlung. Im Chart: farbige Linie = Zählung, Kasten = Zielzone, orange gestrichelt = Ungültig-Marke.</p>`;
+  }
 
   // ---------- Zeichnen ----------
-  function allesZeichnen() { chartZeichnen(); zaehlungenZeigen(); auswertungZeigen(); indikatorenZeigen(); }
+  function allesZeichnen() { chartZeichnen(); klarZeigen(); zaehlungenZeigen(); auswertungZeigen(); indikatorenZeigen(); }
 
   /** Achsenwerte: runde Zahlen */
   function teilung(lo, hi, n, log) {
@@ -348,6 +386,7 @@
       // Startpunkt ersetzt: Typen der übrigen Punkte passen sich an
       z.punkte.forEach((q, j) => { if (j) q.typ = j % 2 === 0 ? p.typ : (p.typ === 'H' ? 'T' : 'H'); });
     }
+    z.auto = false;
     if (S.ersetzen != null) { z.punkte[i] = p; S.ersetzen = null; }
     else z.punkte.push(p);
     z.punkte.sort((a, b) => a.t - b.t);
@@ -363,7 +402,7 @@
     box.innerHTML = `${zl.length ? `<div class="el-zliste">${zl.map(z => {
         const G = E.GRADE[z.grad], aktiv = z.id === S.aktiv;
         return `<div class="el-z${aktiv ? ' aktiv' : ''}" data-z="${z.id}">
-          <div class="el-zkopf"><i style="background:${G.farbe}"></i><b>${z.alt ? 'Alternativ' : 'Primär'}</b>
+          <div class="el-zkopf"><i style="background:${G.farbe}"></i><b>${z.alt ? 'Alternativ' : 'Primär'}${z.prozent != null ? ' ' + z.prozent + ' %' : ''}</b> <span class="el-herkunft">${z.auto ? 'automatisch' : 'eigene'}</span>
             <span class="leise klein">${esc(E.MUSTER[z.muster].name.split(' (')[0])} · ${esc(G.name)} · ${z.punkte.length ? Math.max(0, z.punkte.length - 1) + ' von ' + E.MUSTER[z.muster].wellen + ' Wellen' : 'noch keine Punkte'}</span>
             <span style="flex:1"></span>
             ${aktiv ? '' : '<button class="klein" data-a="waehlen" title="Diese Zählung im Chart auswerten">Auswählen</button>'}
@@ -381,8 +420,9 @@
             ${z.punkte.length ? '<button data-a="zurueck" title="Letzten Punkt entfernen">↶ Letzten entfernen</button>' : ''}
           </div>` : ''}
         </div>`; }).join('')}</div>` : '<p class="leise">Noch keine Zählung für diesen Wert.</p>'}
-      <div class="zeile" style="margin-top:10px"><button id="elNeu">＋ Neue Zählung</button>
-        <span class="leise klein">Tipp: erst den Startpunkt, dann die Wellenenden der Reihe nach anklicken. Die App rastet an den grauen Wendepunkten ein.</span></div>`;
+      <div class="zeile" style="margin-top:10px"><button id="elAuto" title="Die App sucht die Zählung neu (automatische Zählungen werden ersetzt, eigene bleiben)">↻ Automatisch neu zählen</button><button id="elNeu" title="Eine eigene Zählung per Klick in den Chart setzen">＋ Eigene Zählung</button></div>
+      <p class="leise klein">Die App zählt selbst. Wer eine automatische Zählung ändert, macht sie zur eigenen – die bleibt dann so stehen.</p>`;
+    $('#elAuto').onclick = () => autoAktualisieren(true);
     $('#elNeu').onclick = () => {
       const vor = aktiveZ();
       const z = { id: C.neueId(), muster: 'impuls', grad: vor ? vor.grad : 4, alt: zl.some(x => !x.alt), prozent: null, null0: false, punkte: [], waehrung: S.reihe.waehrung };
@@ -394,8 +434,8 @@
         const a = b.dataset.a;
         if (a === 'waehlen') { S.aktiv = z.id; S.bearbeiten = false; S.ersetzen = null; }
         if (a === 'weg') { if (!confirm('Diese Zählung löschen?')) return; S.ent.zaehlungen = zl.filter(x => x !== z); if (S.aktiv === z.id) S.aktiv = (S.ent.zaehlungen[0] || {}).id || null; speichern(); }
-        if (a === 'setzen') { S.bearbeiten = true; S.ersetzen = null; }
-        if (a === 'zurueck') { z.punkte.pop(); speichern(); }
+        if (a === 'setzen') { S.bearbeiten = true; S.ersetzen = null; z.auto = false; }
+        if (a === 'zurueck') { z.punkte.pop(); z.auto = false; speichern(); }
         allesZeichnen();
       });
       el.querySelectorAll('[data-f]').forEach(i => i.onchange = () => {
@@ -404,9 +444,10 @@
         else if (f === 'muster') z.muster = i.value;
         else if (f === 'alt' || f === 'null0') z[f] = i.checked;
         else if (f === 'prozent') z.prozent = i.value === '' ? null : Math.min(100, Math.max(0, +i.value));
+        z.auto = false;
         speichern(); allesZeichnen();
       });
-      el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { S.bearbeiten = true; S.ersetzen = +b.dataset.p; allesZeichnen(); });
+      el.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { z.auto = false; S.bearbeiten = true; S.ersetzen = +b.dataset.p; allesZeichnen(); });
     });
   }
 
