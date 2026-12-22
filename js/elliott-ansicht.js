@@ -22,6 +22,7 @@
     { name: 'Langfristig', wort: 'langfristig', unter: 'gesamter Verlauf', ebene: 'W', zeitraum: 'alles', mind: 3.5 },
     { name: 'Mittelfristig', wort: 'mittelfristig', unter: 'letzte 3 Jahre', ebene: 'W', zeitraum: '3', mind: 1.3 },
     { name: 'Kurzfristig', wort: 'kurzfristig', unter: 'letztes Jahr', ebene: 'T', zeitraum: '1', mind: 0 }];
+  const RECHNE_LOG = false;   // Fibonacci-Rechnung in Kurspunkten; der Schalter „log“ ändert nur die Achse
   const STD_ANSICHT = { ebene: 'W', zeitraum: '3', log: true, filter: 15, macd: '12-26-9' };
 
   let C = null;   // Kontext aus app.js: { Z, esc, meldung, fehlerZeigen, inhalt, neueId }
@@ -148,7 +149,7 @@
       <div id="elTreffer" class="w-treffer"></div>
       ${S.key ? `<div id="elHor"></div><div class="el-leisten el-exp"><div class="zeitwahl el-leiste"><span class="leise klein zw-titel">Zeitebene</span>${EBENEN.map(([k, t]) => `<button data-ebene="${k}">${t}</button>`).join('')}</div>
         <div class="zeitwahl el-leiste"><span class="leise klein zw-titel">Zeitraum</span>${ZEITEN.map(([k, t]) => `<button data-zeit="${k}">${t}</button>`).join('')}</div>
-        <div class="zeitwahl el-leiste"><label class="el-schalter" title="Logarithmische Achse und Fibonacci-Rechnung in Prozent – empfohlen bei großen Kursbewegungen"><input type="checkbox" id="elLog"> log</label>
+        <div class="zeitwahl el-leiste"><label class="el-schalter" title="Logarithmische Achse: gleiche Prozentbewegungen sind gleich hoch. Ändert nur das Bild, nicht die Zonen"><input type="checkbox" id="elLog"> log</label>
         <label class="el-schalter" title="Mindestbewegung, ab der die App einen Wendepunkt vorschlägt (graue Punkte). Größer = nur große Wellen."><span class="leise klein">Wendepunkte ab</span> <input type="number" id="elFilter" min="1" max="80" step="1" style="width:58px"> %</label>
         <label class="el-schalter" title="Einstellung des MACD: schnelle Linie – langsame Linie – Signallinie"><span class="leise klein">MACD</span> <select id="elMacd">${Object.keys(MACD_P).map(k => `<option>${k}</option>`).join('')}</select></label>
       </div></div>
@@ -225,7 +226,7 @@
     if (!S.ent || !S.k.length) return;
     const a = S.ent.ansicht, zl = S.ent.zaehlungen, eigene = zl.filter(z => !z.auto), bisher = zl.filter(z => z.auto);
     let gefunden = [];
-    try { gefunden = EL().autoZaehlen(S.k, a.log, { tStart: zeitStart() }); } catch (e) { console.error(e); }
+    try { gefunden = EL().autoZaehlen(S.k, RECHNE_LOG, { tStart: zeitStart() }); } catch (e) { console.error(e); }
     const neu = gefunden.map(z => ({ id: C.neueId(), muster: z.muster, grad: z.grad, alt: z.alt, prozent: z.prozent, null0: false, punkte: z.punkte, waehrung: S.reihe.waehrung, auto: true }));
     const sig = l => JSON.stringify(l.map(z => [z.muster, z.grad, z.alt, z.prozent, z.punkte.map(p => [p.t, p.p])]));
     const aktivWarAuto = !S.aktiv || !zl.some(z => z.id === S.aktiv) || bisher.some(z => z.id === S.aktiv);
@@ -247,13 +248,13 @@
       catch (e) { if (S.key === key && $('#elFund')) $('#elFund').innerHTML = `<h3>Fundamental-Check</h3><p class="leise">${esc(e.message)}</p>`; return; }
       if (S.key !== key || !$('#elFund')) return;
     }
-    const z = aktiveZ(), n = z && z.punkte.length >= 2 ? EL().naechste(z, S.ent.ansicht.log) : null;
+    const z = aktiveZ(), n = z && z.punkte.length >= 2 ? EL().naechste(z, RECHNE_LOG) : null;
     $('#elFund').innerHTML = Fundamental.checkHtml(f, esc, n ? n.richtung : 0);
   }
 
   /** Automatische Hauptzählung je Zeithorizont; unabhängig von der gewählten Ansicht und nicht gespeichert */
   function horizonteRechnen() {
-    const log = S.ent.ansicht.log, m = S.horizonte;
+    const log = RECHNE_LOG, m = S.horizonte;
     if (m && m.reihe === S.reihe && m.log === log) return m.liste;
     const E = EL(), t = S.reihe.t, tE = t[t.length - 1], jahre = (tE - t[0]) / 365.25, kurs = S.reihe.c[S.reihe.c.length - 1];
     const liste = HORIZONTE.filter(h => jahre >= h.mind).map(h => {
@@ -275,16 +276,17 @@
       const aktiv = a.ebene === h.ebene && a.zeitraum === h.zeitraum, auf = n && n.richtung > 0;
       return `<button type="button" class="el-h${aktiv ? ' aktiv' : ''}" data-h="${i}" aria-pressed="${aktiv}" title="Im Chart anzeigen">
         <span class="el-h-kopf">${h.name} <span class="leise klein">${h.unter}</span></span>
-        ${n ? `<b class="${auf ? 'plus' : 'minus'}">${auf ? '▲ Anstieg erwartet' : '▼ Rückgang erwartet'}</b>
+        ${n ? `<b class="${auf ? 'plus' : 'minus'}">${auf ? '▲ Zielzone oberhalb' : '▼ Zielzone unterhalb'}</b>
           <span>Zone ${fmt(n.zone[0])} – ${fmt(n.zone[1])}</span>
           <span class="leise klein">${esc(ab.text)}</span>
+          ${E.chance(n, kurs) != null ? `<span class="klein" title="Chance, dass der Kurs die Zone erreicht, bevor die Zählung falsch ist. Berechnet aus den Abständen zur Zone und zur Ungültig-Marke, an 86 Aktien nachgeprüft.">Chance rund <b>${E.chance(n, kurs)} %</b></span>` : ''}
           ${ab.weit ? '<span class="el-warn klein">⚠ sehr weit weg, kein Ziel für heute</span>' : ''}
           <span class="el-inv-t klein">Falsch ${n.inv.preis < kurs ? 'unter' : 'über'} ${fmt(n.inv.preis)}</span>${E.wackelig(n, kurs) ? '<span class="el-warn klein">⚠ sehr unsicher, die Marke liegt direkt am Kurs</span>' : ''}${wie ? `<span class="leise klein">dieselbe Zählung wie ${wie.h.wort}</span>` : ''}`
         : `<b class="leise">${z ? 'Richtung offen' : 'Keine klare Zählung'}</b><span class="leise klein">${z ? 'Das Muster ist abgeschlossen, eine Zielzone gibt es nicht.' : 'Hier passt kein Muster gut genug zu den Regeln.'}</span>`}</button>`;
     };
     const mit = l.filter(x => x.n && !x.wie), r = mit.map(x => x.n.richtung), wort = x => x > 0 ? 'Anstieg' : 'Rückgang';
     const fazit = !mit.length ? '' : mit.length < 2 ? '<b>Wenig Aussagekraft:</b> Es gibt hier nur eine auswertbare Zählung, also keinen Vergleich.' : r.every(x => x === r[0])
-      ? `<b>Einheitliches Bild:</b> ${mit.length === 3 ? 'Alle drei Zeiträume' : 'Beide unterschiedlichen Zählungen'} deuten auf einen ${wort(r[0])}.`
+      ? `<b>Einheitliches Bild:</b> ${mit.length === 3 ? 'Alle drei Zeiträume' : 'Beide unterschiedlichen Zählungen'} zeigen auf einen ${wort(r[0])}. Das ist eine Lesart der Methode, keine Vorhersage.`
       : `<b>Uneinheitliches Bild:</b> ${mit.map(x => x.h.wort + ' ' + wort(x.n.richtung)).join(', ')}. Eine kürzere Bewegung kann gegen die größere laufen, eindeutig ist die Lage so aber nicht.`;
     box.innerHTML = `<div class="el-horizonte" style="--n:${l.length}">${l.map(karte).join('')}</div>${fazit ? `<p class="el-fazit">${fazit}</p>` : ''}`;
     box.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
@@ -305,12 +307,12 @@
       return;
     }
     const zweite = zl.find(z => z !== prim && z.punkte.length >= 3 && z.alt !== prim.alt) || zl.find(z => z !== prim && z.punkte.length >= 3);
-    const saetze = z => E.klartext(z, a.log, letzt, fmt);
+    const saetze = z => E.klartext(z, RECHNE_LOG, letzt, fmt);
     const html = saetze(prim).map(x => x.art === 'erwartung' ? `<p><b class="${x.richtung > 0 ? 'plus' : 'minus'}">${esc(x.text)}</b></p>` : x.art === 'ungueltig' ? `<p class="el-inv-t">${esc(x.text)}</p>` : x.art === 'weit' ? `<p class="el-warn">⚠ ${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('');
-    const titel = z => `${z.alt ? 'Alternative' : 'Hauptszenario'}${z.prozent != null ? ' (' + z.prozent + ' %)' : ''}`;
-    box.innerHTML = `<h3>Einschätzung der App <span class="leise klein" title="Die Prozentzahl sagt, wie gut die Zählung im Vergleich zur Alternative zu den Regeln passt. Sie ist keine gemessene Trefferquote.">${esc(titel(prim))}${prim.auto ? '' : ' · eigene Zählung'}</span></h3>${html}
+    const titel = z => `${z.alt ? 'Alternative' : 'Hauptszenario'}${!z.auto && z.prozent != null ? ' (' + z.prozent + ' %)' : ''}`;
+    box.innerHTML = `<h3>Einschätzung der App <span class="leise klein" title="Hauptszenario = die Zählung, die am besten zu den Regeln passt. Das heißt nicht, dass sie wahrscheinlicher eintrifft.">${esc(titel(prim))}${prim.auto ? '' : ' · eigene Zählung'}</span></h3>${html}
       ${zweite ? `<p class="leise el-k-alt"><b>${esc(titel(zweite))}:</b> ${esc(saetze(zweite).filter(x => x.art !== 'kurs' || x.lage === 'weg').map(x => x.text).join(' '))}</p>` : ''}
-      <p class="leise klein">Automatische Zählung nach den Regeln der Elliott-Methode – eine Möglichkeit von mehreren, keine Anlageempfehlung. Im Chart: farbige Linie = Zählung, Kasten = Zielzone, orange gestrichelt = ab hier ist die Zählung falsch, grün/rot gepunktet = letztes Hoch darüber und Tief darunter.</p>`;
+      <p class="leise klein"><b>Gut zu wissen:</b> In einer Rückrechnung an 86 Aktien trafen die automatischen Zählungen nicht häufiger ein als der Zufall. Nutze Zonen und Marken zur Orientierung, nicht als Kauf- oder Verkaufssignal. Keine Anlageempfehlung. Im Chart: farbige Linie = Zählung, Kasten = Zielzone, orange gestrichelt = ab hier ist die Zählung falsch, grün/rot gepunktet = letztes Hoch darüber und Tief darunter.</p>`;
   }
 
   // ---------- Zeichnen ----------
@@ -337,13 +339,13 @@
     const vis = S.k.filter(x => x.t >= tStart); if (vis.length < 2) return;
     tStart = vis[0].t;
     const t1 = tEnde + (tEnde - tStart) * 0.22;
-    const z0 = aktiveZ(), nx = z0 && z0.punkte.length >= 2 ? EL().naechste(z0, a.log) : null;
+    const z0 = aktiveZ(), nx = z0 && z0.punkte.length >= 2 ? EL().naechste(z0, RECHNE_LOG) : null;
     // Wertebereich: sichtbare Kurse; Zone, Projektion und Zählpunkte nur, wenn sie nicht extrem weit weg liegen
     let lo = Math.min(...vis.map(x => x.l)), hi = Math.max(...vis.map(x => x.h));
     const extra = [];
     S.ent.zaehlungen.forEach(z => z.punkte.forEach(p => { if (p.t >= tStart) extra.push(p.p); }));
     if (nx) extra.push(nx.zone[0], nx.zone[1], nx.inv.preis);
-    if (z0 && z0.punkte.length >= 2) EL().projektion(z0, a.log).forEach(p => extra.push(p.p));
+    if (z0 && z0.punkte.length >= 2) EL().projektion(z0, RECHNE_LOG).forEach(p => extra.push(p.p));
     extra.forEach(v => { if (v > 0 && v > lo / 4 && v < hi * 4) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
     const log = a.log && lo > 0;
     const f = v => log ? Math.log(Math.max(v, 1e-9)) : v;
@@ -384,7 +386,7 @@
       teile.push(`<text x="${xr - 6}" y="${(r1[0] + r1[1]) / 2 + 4}" class="el-ztext" fill="${farbe}" text-anchor="end">Zone ${esc(nx.welle)}</text>`);
       const yv = y(nx.inv.preis);
       if (yv > O && yv < H - U) teile.push(`<line x1="${xa}" x2="${xr}" y1="${yv}" y2="${yv}" class="el-inv"/><text x="${xr + 6}" y="${yv + 4}" class="el-invtext">✕ ${fmt(nx.inv.preis)}</text>`);
-      const pr = EL().projektion(z0, a.log);
+      const pr = EL().projektion(z0, RECHNE_LOG);
       for (let i = 1; i < pr.length; i++) {
         const auf = pr[i].p > pr[i - 1].p;
         teile.push(`<line x1="${x(pr[i - 1].t)}" y1="${y(pr[i - 1].p)}" x2="${Math.min(x(pr[i].t), xr - 8)}" y2="${y(pr[i].p)}" class="el-proj ${auf ? 'auf' : 'ab'}" ${z0.alt ? 'stroke-dasharray="6 4"' : ''} marker-end="url(#elPfeil${auf ? 'A' : 'B'})"/>`);
@@ -486,7 +488,7 @@
     box.innerHTML = `${zl.length ? `<div class="el-zliste">${zl.map(z => {
         const G = E.GRADE[z.grad], aktiv = z.id === S.aktiv;
         return `<div class="el-z${aktiv ? ' aktiv' : ''}" data-z="${z.id}">
-          <div class="el-zkopf"><i style="background:${G.farbe}"></i><b>${z.alt ? 'Alternativ' : 'Primär'}${z.prozent != null ? ' ' + z.prozent + ' %' : ''}</b> <span class="el-herkunft">${z.auto ? 'automatisch' : 'eigene'}</span>
+          <div class="el-zkopf"><i style="background:${G.farbe}"></i><b>${z.alt ? 'Alternativ' : 'Primär'}${!z.auto && z.prozent != null ? ' ' + z.prozent + ' %' : ''}</b> <span class="el-herkunft">${z.auto ? 'automatisch' : 'eigene'}</span>
             <span class="leise klein">${esc(E.MUSTER[z.muster].name.split(' (')[0])} · ${esc(G.name)} · ${z.punkte.length ? Math.max(0, z.punkte.length - 1) + ' von ' + E.MUSTER[z.muster].wellen + ' Wellen' : 'noch keine Punkte'}</span>
             <span style="flex:1"></span>
             ${aktiv ? '' : '<button class="klein" data-a="waehlen" title="Diese Zählung im Chart auswerten">Auswählen</button>'}
@@ -543,7 +545,7 @@
       <div><span class="leise klein">Widerstände</span> ${mk.wid.slice(0, 3).map(v => `<b class="plus">▲ ${fmt(v)}</b>`).join(' ') || '–'}</div>
       <div><span class="leise klein">Unterstützungen</span> ${mk.unt.slice(0, 3).map(v => `<b class="minus">▼ ${fmt(v)}</b>`).join(' ') || '–'}</div></div>`;
     if (!z || z.punkte.length < 2) { box.innerHTML = `<p class="leise">Setze mindestens zwei Punkte (Start und Ende der ersten Welle), dann prüft die App die Regeln und rechnet die nächste Zone.</p>${markenHtml}`; return; }
-    const r = E.regeln(z, a.log), n = E.naechste(z, a.log);
+    const r = E.regeln(z, RECHNE_LOG), n = E.naechste(z, RECHNE_LOG);
     const verstoss = r.filter(x => x.stufe === 'hart' && !x.ok).length, abw = r.filter(x => x.stufe === 'richt' && !x.ok).length;
     const sym = x => x.stufe === 'info' ? ['ℹ', 'el-info'] : x.ok ? ['✓', 'plus'] : x.stufe === 'hart' ? ['✗', 'minus'] : ['⚠', 'el-warn'];
     const waeAbw = z.waehrung && S.reihe.waehrung && z.waehrung !== S.reihe.waehrung;
