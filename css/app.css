@@ -499,3 +499,13 @@ tr.wl-aktiv td:first-child { box-shadow: inset 3px 0 0 var(--akzent); }
 .fu-ampeln i { font-style: normal; font-weight: 700; }
 .fu-ampeln .gut { color: var(--plus); } .fu-ampeln .mittel, .fu-mittel { color: var(--gold); } .fu-ampeln .schlecht { color: var(--minus); }
 @media (max-width: 900px) { .wl-spalten { grid-template-columns: minmax(0, 1fr); } .wl-rahmen { max-height: 46vh; } #wlDetail { scroll-margin-top: 110px; min-height: 100vh; } }
+/* Elliott: einfache Ansicht mit drei Zeithorizonten */
+.el-einfach .el-exp { display: none; }
+.el-horizonte { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.el-h { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 14px; text-align: left; background: var(--flaeche); border: 1px solid var(--linie); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.el-h:hover { border-color: var(--linie2); background: var(--flaeche2); }
+.el-h.aktiv { border-color: var(--akzent); background: #4c9be814; }
+.el-h-kopf { font-weight: 600; }
+.el-h > b { font-size: 16px; }
+.el-fazit { margin: 0 0 12px; }
+@media (max-width: 700px) { .el-horizonte { grid-template-columns: minmax(0, 1fr); } }

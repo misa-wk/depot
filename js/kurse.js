@@ -133,8 +133,14 @@
 
   /** Langer Tagesverlauf in Börsenwährung (für die Elliott-Analyse): { kuerzel, waehrung, d: ['JJJJ-MM-TT'], k: [Kurs] } */
   async function verlauf(kuerzel, von = '1970-01-01') {
-    const j = await holen('/verlauf?s=' + encodeURIComponent(kuerzel) + '&von=' + von);
+    const [j, l] = await Promise.all([holen('/verlauf?s=' + encodeURIComponent(kuerzel) + '&von=' + von), kurseHolen([kuerzel]).catch(() => [])]);
     if (!j.d || !j.d.length) throw new Error(`Für „${kuerzel}“ liefert der Kursdienst keinen Verlauf.`);
+    // Yahoo trägt den letzten Handelstag (vor allem in Europa) verspätet ein: mit dem aktuellen Kurs ergänzen
+    const q = l[0], n = j.d.length - 1;
+    if (q && q.kurs != null && q.tag && q.waehrung === j.waehrung && q.tag >= j.d[n]) {
+      if (q.tag > j.d[n]) { j.d.push(q.tag); j.k.push(q.kurs); if (j.h) j.h.push(q.kurs); if (j.l) j.l.push(q.kurs); }
+      else { j.k[n] = q.kurs; if (j.h) j.h[n] = Math.max(j.h[n], q.kurs); if (j.l) j.l[n] = Math.min(j.l[n], q.kurs); }
+    }
     return j;
   }
 

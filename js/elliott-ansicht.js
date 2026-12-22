@@ -17,11 +17,17 @@
   const EBENEN = [['M', 'Monat'], ['W', 'Woche'], ['T', 'Tag']];
   const ZEITEN = [['alles', 'Gesamt'], ['10', '10 J'], ['5', '5 J'], ['3', '3 J'], ['1', '1 J'], ['0.5', '6 M']];
   const MACD_P = { '12-26-9': [12, 26, 9], '10-30-8': [10, 30, 8], '8-21-9': [8, 21, 9], '13-34-8': [13, 34, 8] };
-  const STD_ANSICHT = { ebene: 'W', zeitraum: 'alles', log: true, filter: 15, macd: '12-26-9' };
+  // Zeithorizonte der einfachen Ansicht: eine Karte je Horizont, Klick stellt Zeitebene und Zeitraum ein
+  const HORIZONTE = [
+    { name: 'Langfristig', wort: 'langfristig', unter: 'gesamter Verlauf', ebene: 'W', zeitraum: 'alles', mind: 3.5 },
+    { name: 'Mittelfristig', wort: 'mittelfristig', unter: 'letzte 3 Jahre', ebene: 'W', zeitraum: '3', mind: 1.3 },
+    { name: 'Kurzfristig', wort: 'kurzfristig', unter: 'letztes Jahr', ebene: 'T', zeitraum: '1', mind: 0 }];
+  const STD_ANSICHT = { ebene: 'W', zeitraum: '3', log: true, filter: 15, macd: '12-26-9' };
 
   let C = null;   // Kontext aus app.js: { Z, esc, meldung, fehlerZeigen, inhalt, neueId }
   const S = { profilId: null, daten: null, reihen: new Map(), key: null, ent: null, reihe: null, k: [], wp: [], aktiv: null, bearbeiten: false, ersetzen: null, geo: null, speichernT: null, laeuft: 0 };
   const esc = s => C.esc(s);
+  let experte = localStorage.getItem('depot.elliott.experte') === '1';
 
   // ---------- Daten ----------
   const normal = d => { d = d && typeof d === 'object' ? d : {}; d.werte = d.werte || {}; d.liste = d.liste || []; return d; };
@@ -64,7 +70,8 @@
 
   /** Kursreihe: langer Verlauf über den Kursdienst (Börsenwährung), sonst die gespeicherten Kurse (Euro) */
   function reiheLaden(key) {
-    if (S.reihen.has(key)) return S.reihen.get(key);
+    const alt = S.reihen.get(key);
+    if (alt && Date.now() - alt.zeit < 30 * 60000) return alt;   // danach neu holen, damit der Kurs aktuell bleibt
     const p = (async () => {
       let kuerzel = null, id = null, fehler = '';
       if (key.startsWith('wp:')) {
@@ -84,8 +91,9 @@
       if (k && k.d.length) return { t: k.d.slice(), c: k.c.slice(), waehrung: 'EUR', kuerzel, quelle: 'gespeicherte Kurse in Euro', hinweis: fehler || (kuerzel ? '' : 'Kein Kürzel für den Kursdienst bekannt.') };
       throw new Error(fehler || 'Für diesen Wert gibt es keine Kurse.');
     })();
+    p.zeit = Date.now();
     S.reihen.set(key, p);
-    p.catch(() => S.reihen.delete(key));
+    p.catch(() => { if (S.reihen.get(key) === p) S.reihen.delete(key); });
     return p;
   }
 
@@ -132,12 +140,13 @@
           <optgroup label="Wertpapiere im Datenbestand">${wps.map(w => opt('wp:' + w.id, w.name)).join('')}</optgroup>
         </select>
         <button id="elSuchen" title="Einen Wert hinzufügen, der nicht im Depot liegt (z. B. eine Aktie auf der Beobachtungsliste)">＋ Weiteren Wert</button>
-        ${S.key.startsWith('wp:') ? '<button id="elKuerzel" title="Börsenkürzel für die Analyse ändern, z. B. die US-Notierung in Dollar (NFLX) statt des deutschen Börsenplatzes. Gilt nur für die Elliott-Ansicht.">Kürzel …</button>' : ''}
+        ${S.key.startsWith('wp:') ? '<button id="elKuerzel" class="el-exp" title="Börsenkürzel für die Analyse ändern, z. B. die US-Notierung in Dollar (NFLX) statt des deutschen Börsenplatzes. Gilt nur für die Elliott-Ansicht.">Kürzel …</button>' : ''}
         ${S.key.startsWith('y:') ? '<button id="elListeWeg" class="weg rot" title="Diesen Wert von der Beobachtungsliste nehmen (Zählungen bleiben gespeichert)">✕ aus Liste</button>' : ''}
+        ${S.key ? '<button id="elExperte" title="Blendet Zeitebene, Zählungen, Regelprüfung und Indikatoren ein oder aus. Zum Lesen der Einschätzung nicht nötig."></button>' : ''}
         <span id="elStatus" class="leise klein"></span>
       </div>
       <div id="elTreffer" class="w-treffer"></div>
-      ${S.key ? `<div class="el-leisten"><div class="zeitwahl el-leiste"><span class="leise klein zw-titel">Zeitebene</span>${EBENEN.map(([k, t]) => `<button data-ebene="${k}">${t}</button>`).join('')}</div>
+      ${S.key ? `<div id="elHor"></div><div class="el-leisten el-exp"><div class="zeitwahl el-leiste"><span class="leise klein zw-titel">Zeitebene</span>${EBENEN.map(([k, t]) => `<button data-ebene="${k}">${t}</button>`).join('')}</div>
         <div class="zeitwahl el-leiste"><span class="leise klein zw-titel">Zeitraum</span>${ZEITEN.map(([k, t]) => `<button data-zeit="${k}">${t}</button>`).join('')}</div>
         <div class="zeitwahl el-leiste"><label class="el-schalter" title="Logarithmische Achse und Fibonacci-Rechnung in Prozent – empfohlen bei großen Kursbewegungen"><input type="checkbox" id="elLog"> log</label>
         <label class="el-schalter" title="Mindestbewegung, ab der die App einen Wendepunkt vorschlägt (graue Punkte). Größer = nur große Wellen."><span class="leise klein">Wendepunkte ab</span> <input type="number" id="elFilter" min="1" max="80" step="1" style="width:58px"> %</label>
@@ -146,11 +155,11 @@
       <div class="karte el-chart-karte"><div id="elChart" class="el-chart"></div></div>
       <div class="karte el-klar" id="elKlar"></div>
       <div class="karte el-klar" id="elFund"></div>
-      <div class="el-spalten">
+      <div class="el-spalten el-exp">
         <div class="karte"><h3>Zählungen</h3><div id="elZaehl"></div></div>
         <div class="karte"><h3>Auswertung</h3><div id="elAus"></div></div>
       </div>
-      <div class="karte el-ind-karte"><h3>Indikatoren</h3><div id="elInd"></div></div>
+      <div class="karte el-ind-karte el-exp"><h3>Indikatoren</h3><div id="elInd"></div></div>
       <p class="leise klein">Hinweise nach der Elliott-Wellen-Methode – Wahrscheinlichkeiten, keine Anlageempfehlung. Zählung, Zonen und Entscheidungen bleiben deine eigene Einschätzung.</p>`
       : '<p class="leise">Wähle oben einen Wert. Du kannst auch Werte hinzufügen, die nicht im Depot liegen.</p>'}`;
     $('#elWert').onchange = e => { location.hash = '#elliott/' + encodeURIComponent(e.target.value); };
@@ -164,6 +173,9 @@
     };
     if (!S.key) return;
     const a = eintrag(S.key).ansicht;
+    const exp = () => { C.inhalt().classList.toggle('el-einfach', !experte); $('#elExperte').textContent = experte ? 'Einfache Ansicht' : 'Expertenansicht'; };
+    exp();
+    $('#elExperte').onclick = () => { experte = !experte; localStorage.setItem('depot.elliott.experte', experte ? '1' : '0'); S.bearbeiten = false; S.ersetzen = null; exp(); if (S.ent && S.k.length) allesZeichnen(); };
     document.querySelectorAll('[data-ebene]').forEach(b => { b.classList.toggle('aktiv', b.dataset.ebene === a.ebene); b.onclick = () => { a.ebene = b.dataset.ebene; ansichtGeaendert(true); }; });
     document.querySelectorAll('[data-zeit]').forEach(b => { b.classList.toggle('aktiv', b.dataset.zeit === a.zeitraum); b.onclick = () => { a.zeitraum = b.dataset.zeit; ansichtGeaendert(false); }; });
     $('#elLog').checked = !!a.log; $('#elLog').onchange = e => { a.log = e.target.checked; ansichtGeaendert(false); };
@@ -239,6 +251,49 @@
     $('#elFund').innerHTML = Fundamental.checkHtml(f, esc, n ? n.richtung : 0);
   }
 
+  /** Automatische Hauptzählung je Zeithorizont; unabhängig von der gewählten Ansicht und nicht gespeichert */
+  function horizonteRechnen() {
+    const log = S.ent.ansicht.log, m = S.horizonte;
+    if (m && m.reihe === S.reihe && m.log === log) return m.liste;
+    const E = EL(), t = S.reihe.t, tE = t[t.length - 1], jahre = (tE - t[0]) / 365.25, kurs = S.reihe.c[S.reihe.c.length - 1];
+    const liste = HORIZONTE.filter(h => jahre >= h.mind).map(h => {
+      let z = null;
+      try { z = E.autoZaehlen(E.kerzen(S.reihe, h.ebene), log, { tStart: h.zeitraum === 'alles' ? -Infinity : tE - parseFloat(h.zeitraum) * 365.25 }).find(x => !x.alt) || null; } catch (e) { console.error(e); }
+      const n = z ? E.naechste(z, log) : null;
+      return { h, z, n, ab: n ? E.abstand(n, kurs) : null, kurs };
+    });
+    // dieselbe Zählung in zwei Zeiträumen ist keine zweite Bestätigung
+    const sig = x => x.z && x.z.punkte.map(p => datum(p.t).slice(0, 7) + p.p).join();
+    liste.forEach((x, i) => { x.wie = x.z ? liste.slice(0, i).find(y => sig(y) === sig(x)) || null : null; });
+    S.horizonte = { reihe: S.reihe, log, liste };
+    return liste;
+  }
+  function horizonteZeigen() {
+    const box = $('#elHor'); if (!box) return;
+    const a = S.ent.ansicht, l = horizonteRechnen(), E = EL();
+    const karte = ({ h, z, n, ab, kurs, wie }, i) => {
+      const aktiv = a.ebene === h.ebene && a.zeitraum === h.zeitraum, auf = n && n.richtung > 0;
+      return `<button type="button" class="el-h${aktiv ? ' aktiv' : ''}" data-h="${i}" aria-pressed="${aktiv}" title="Im Chart anzeigen">
+        <span class="el-h-kopf">${h.name} <span class="leise klein">${h.unter}</span></span>
+        ${n ? `<b class="${auf ? 'plus' : 'minus'}">${auf ? '▲ Anstieg erwartet' : '▼ Rückgang erwartet'}</b>
+          <span>Zone ${fmt(n.zone[0])} – ${fmt(n.zone[1])}</span>
+          <span class="leise klein">${esc(ab.text)}</span>
+          ${ab.weit ? '<span class="el-warn klein">⚠ sehr weit weg, kein Ziel für heute</span>' : ''}
+          <span class="el-inv-t klein">Falsch ${n.inv.preis < kurs ? 'unter' : 'über'} ${fmt(n.inv.preis)}</span>${E.wackelig(n, kurs) ? '<span class="el-warn klein">⚠ sehr unsicher, die Marke liegt direkt am Kurs</span>' : ''}${wie ? `<span class="leise klein">dieselbe Zählung wie ${wie.h.wort}</span>` : ''}`
+        : `<b class="leise">${z ? 'Richtung offen' : 'Keine klare Zählung'}</b><span class="leise klein">${z ? 'Das Muster ist abgeschlossen, eine Zielzone gibt es nicht.' : 'Hier passt kein Muster gut genug zu den Regeln.'}</span>`}</button>`;
+    };
+    const mit = l.filter(x => x.n && !x.wie), r = mit.map(x => x.n.richtung), wort = x => x > 0 ? 'Anstieg' : 'Rückgang';
+    const fazit = !mit.length ? '' : mit.length < 2 ? '<b>Wenig Aussagekraft:</b> Es gibt hier nur eine auswertbare Zählung, also keinen Vergleich.' : r.every(x => x === r[0])
+      ? `<b>Einheitliches Bild:</b> ${mit.length === 3 ? 'Alle drei Zeiträume' : 'Beide unterschiedlichen Zählungen'} deuten auf einen ${wort(r[0])}.`
+      : `<b>Uneinheitliches Bild:</b> ${mit.map(x => x.h.wort + ' ' + wort(x.n.richtung)).join(', ')}. Eine kürzere Bewegung kann gegen die größere laufen, eindeutig ist die Lage so aber nicht.`;
+    box.innerHTML = `<div class="el-horizonte" style="--n:${l.length}">${l.map(karte).join('')}</div>${fazit ? `<p class="el-fazit">${fazit}</p>` : ''}`;
+    box.querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
+      const h = l[+b.dataset.h].h; a.ebene = h.ebene; a.zeitraum = h.zeitraum;
+      S.aktiv = null; S.bearbeiten = false; S.ersetzen = null;   // Karte zeigt die automatische Zählung
+      ansichtGeaendert(true);
+    });
+  }
+
   /** Einschätzung in Worten (für die aktive bzw. erste Primärzählung) */
   function klarZeigen() {
     const box = $('#elKlar'); if (!box) return;
@@ -251,15 +306,15 @@
     }
     const zweite = zl.find(z => z !== prim && z.punkte.length >= 3 && z.alt !== prim.alt) || zl.find(z => z !== prim && z.punkte.length >= 3);
     const saetze = z => E.klartext(z, a.log, letzt, fmt);
-    const html = saetze(prim).map(x => x.art === 'erwartung' ? `<p><b class="${x.richtung > 0 ? 'plus' : 'minus'}">${esc(x.text)}</b></p>` : x.art === 'ungueltig' ? `<p class="el-inv-t">${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('');
+    const html = saetze(prim).map(x => x.art === 'erwartung' ? `<p><b class="${x.richtung > 0 ? 'plus' : 'minus'}">${esc(x.text)}</b></p>` : x.art === 'ungueltig' ? `<p class="el-inv-t">${esc(x.text)}</p>` : x.art === 'weit' ? `<p class="el-warn">⚠ ${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('');
     const titel = z => `${z.alt ? 'Alternative' : 'Hauptszenario'}${z.prozent != null ? ' (' + z.prozent + ' %)' : ''}`;
-    box.innerHTML = `<h3>Einschätzung der App <span class="leise klein">${esc(titel(prim))}${prim.auto ? '' : ' · eigene Zählung'}</span></h3>${html}
-      ${zweite ? `<p class="leise el-k-alt"><b>${esc(titel(zweite))}:</b> ${esc(saetze(zweite).filter(x => x.art !== 'kurs').map(x => x.text).join(' '))}</p>` : ''}
-      <p class="leise klein">Automatische Zählung nach den Regeln der Elliott-Methode – eine Möglichkeit von mehreren, keine Anlageempfehlung. Im Chart: farbige Linie = Zählung, Kasten = Zielzone, orange gestrichelt = Ungültig-Marke.</p>`;
+    box.innerHTML = `<h3>Einschätzung der App <span class="leise klein" title="Die Prozentzahl sagt, wie gut die Zählung im Vergleich zur Alternative zu den Regeln passt. Sie ist keine gemessene Trefferquote.">${esc(titel(prim))}${prim.auto ? '' : ' · eigene Zählung'}</span></h3>${html}
+      ${zweite ? `<p class="leise el-k-alt"><b>${esc(titel(zweite))}:</b> ${esc(saetze(zweite).filter(x => x.art !== 'kurs' || x.lage === 'weg').map(x => x.text).join(' '))}</p>` : ''}
+      <p class="leise klein">Automatische Zählung nach den Regeln der Elliott-Methode – eine Möglichkeit von mehreren, keine Anlageempfehlung. Im Chart: farbige Linie = Zählung, Kasten = Zielzone, orange gestrichelt = ab hier ist die Zählung falsch, grün/rot gepunktet = letztes Hoch darüber und Tief darunter.</p>`;
   }
 
   // ---------- Zeichnen ----------
-  function allesZeichnen() { chartZeichnen(); klarZeigen(); fundZeigen(); zaehlungenZeigen(); auswertungZeigen(); indikatorenZeigen(); }
+  function allesZeichnen() { horizonteZeigen(); chartZeichnen(); klarZeigen(); fundZeigen(); zaehlungenZeigen(); auswertungZeigen(); indikatorenZeigen(); }
 
   /** Achsenwerte: runde Zahlen */
   function teilung(lo, hi, n, log) {
@@ -338,7 +393,7 @@
     // vorgeschlagene Wendepunkte
     const wpVis = S.wp.filter(w => w.t >= tStart);
     S.wpVis = wpVis;
-    teile.push(wpVis.map(w => `<circle cx="${x(w.t)}" cy="${y(w.p)}" r="3" class="el-wp${w.offen ? ' offen' : ''}"/>`).join(''));
+    if (experte) teile.push(wpVis.map(w => `<circle cx="${x(w.t)}" cy="${y(w.p)}" r="3" class="el-wp${w.offen ? ' offen' : ''}"/>`).join(''));
     // Zählungen
     for (const z of S.ent.zaehlungen) {
       if (!z.punkte.length) continue;

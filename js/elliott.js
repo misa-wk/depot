@@ -492,6 +492,18 @@
     return r;
   }
 
+  /**
+   * Lage des Kurses zur Zielzone: { lage: 'in'|'weg'|'vorbei', text, weit }.
+   *  weit = die nächste Zonenkante liegt mehr als ein Drittel unter bzw. die Hälfte über dem Kurs
+   */
+  function abstand(n, kurs) {
+    const kauf = n.seite === 'kauf', nah = kauf ? n.zone[1] : n.zone[0], fern = kauf ? n.zone[0] : n.zone[1];
+    if (kurs >= n.zone[0] && kurs <= n.zone[1]) return { lage: 'in', weit: false, text: 'Der Kurs liegt schon in der Zone.' };
+    if (kauf ? kurs < fern : kurs > fern) return { lage: 'vorbei', weit: false, text: `Der Kurs ist schon ${kauf ? 'unter' : 'über'} der Zone.` };
+    const q = v => Math.round(Math.abs(v / kurs - 1) * 100), a = q(nah), b = q(Math.max(fern, 0));
+    return { lage: 'weg', weit: nah <= 0 || Math.abs(Math.log(nah / kurs)) > 0.4, text: `${a === b ? 'rund ' + a : a + ' bis ' + b} % ${kauf ? 'unter' : 'über'} dem heutigen Kurs` };
+  }
+
   /** Klartext zu einer Zählung für Einsteiger: [{art:'lage'|'erwartung'|'ungueltig'|'kurs', text}] */
   function klartext(z, log, kurs, fmt = v => String(v)) {
     const n = naechste(z, log), m = z.punkte.length, M = MUSTER[z.muster], P = z.punkte.map(q => q.p);
@@ -502,19 +514,20 @@
     r.push({ art: 'lage', text: voll ? `Die ${art} ist nach dieser Zählung abgeschlossen – zuletzt endete Welle ${lab(m - 1)}.${M.zahl ? '' : ' Danach setzt sich nach der Methode die vorherige größere Bewegung fort.'}`
       : `Der Wert steckt in einer ${art}. Zuletzt endete Welle ${lab(m - 1)}, jetzt läuft Welle ${lab(m)}.` });
     if (n) {
-      const z0 = n.zone[0], z1 = n.zone[1], F0 = fmt(z0), F1 = fmt(z1);
+      const F0 = fmt(n.zone[0]), F1 = fmt(n.zone[1]), ab = kurs != null ? abstand(n, kurs) : null, weit = !!(ab && ab.weit);
       r.push({ art: 'erwartung', seite: n.seite, richtung: n.richtung, zone: n.zone, text: n.seite === 'kauf'
-        ? `Erwartet wird ein Rückgang bis in die Zone ${F0} – ${F1} (Kaufzone). Dort sollte nach der Methode der nächste Anstieg beginnen – ein Bereich zum Kaufen bzw. Nachkaufen.`
-        : `Erwartet wird ein Anstieg bis in die Zone ${F0} – ${F1} (Verkaufszone). Dort ist nach der Methode mit einem Rückschlag zu rechnen – ein Bereich, um Gewinne zu sichern.` });
-      if (kurs != null) {
-        const lage = kurs > z1 ? 'über' : kurs < z0 ? 'unter' : 'in';
-        r.push({ art: 'kurs', lage, text: lage === 'in' ? 'Der Kurs liegt schon in der Zone.' : `Der Kurs liegt noch ${lage} der Zone.` });
-      }
+        ? `Erwartet wird ein Rückgang bis in die Zone ${F0} – ${F1}${weit ? '.' : ' (Kaufzone). Dort sollte nach der Methode der nächste Anstieg beginnen.'}`
+        : `Erwartet wird ein Anstieg bis in die Zone ${F0} – ${F1}${weit ? '.' : ' (Verkaufszone). Dort ist nach der Methode mit einem Rückschlag zu rechnen.'}` });
+      if (ab) r.push({ art: 'kurs', lage: ab.lage, text: ab.lage === 'weg' ? `Die Zone liegt ${ab.text}.` : ab.text });
+      if (weit) r.push({ art: 'weit', text: 'Achtung, die Zone ist sehr weit weg. Sie ist ein Rechenergebnis für ein mögliches Szenario über lange Zeit, kein Kauf- oder Verkaufsziel für heute.' });
       const unten = kurs != null ? n.inv.preis < kurs : n.richtung < 0;
       r.push({ art: 'ungueltig', preis: n.inv.preis, unten, text: `Diese Sicht ist falsch, wenn der Kurs ${unten ? 'unter' : 'über'} ${fmt(n.inv.preis)} ${unten ? 'fällt' : 'steigt'} (${n.inv.text}).` });
+      if (wackelig(n, kurs)) r.push({ art: 'weit', text: 'Sehr unsicher: Diese Marke liegt direkt am heutigen Kurs. Schon eine normale Tagesbewegung kann die Zählung umwerfen.' });
     }
     return r;
   }
+  /** Ungültig-Marke näher als 2 % am Kurs: schon eine normale Tagesbewegung kann die Zählung kippen */
+  const wackelig = (n, kurs) => !!n && kurs != null && Math.abs(n.inv.preis / kurs - 1) < 0.02;
 
-  global.Elliott = { GRADE, MUSTER, etikett, werkzeug, regeln, naechste, projektion, kerzen, wendepunkte, ema, macd, rsi, divergenzen, pz, autoZaehlen, klartext, gradFuer };
+  global.Elliott = { GRADE, MUSTER, etikett, werkzeug, regeln, naechste, projektion, kerzen, wendepunkte, ema, macd, rsi, divergenzen, pz, autoZaehlen, abstand, wackelig, klartext, gradFuer };
 })(window);
