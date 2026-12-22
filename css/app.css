@@ -1,4 +1,4 @@
-﻿/* Depot-App – dunkle Oberfläche (angelehnt an Portfolio Performance „dunkel“) */
+/* Depot-App – dunkle Oberfläche (angelehnt an Portfolio Performance „dunkel“) */
 :root {
   --grund: #121212; --flaeche: #1e1e1e; --flaeche2: #262626; --linie: #333; --linie2: #3d3d3d;
   --text: #e3e3e3; --leise: #9b9b9b; --akzent: #4c9be8; --akzent2: #2f6fae;
@@ -456,3 +456,44 @@ ol.anleitung li { margin-bottom: 4px; }
 .el-klar p { margin: 4px 0; line-height: 1.45; }
 .el-klar .el-k-alt { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--linie); }
 .el-herkunft { font-size: 11px; color: var(--leise); border: 1px solid var(--linie); border-radius: 8px; padding: 0 6px; }
+
+/* ---------- Watchlist und Kennzahlen ---------- */
+.wl-suche { display: flex; gap: 8px; max-width: 560px; margin-bottom: 10px; }
+.wl-suche input { flex: 1; min-width: 0; }
+.wl-treffer { display: flex; flex-direction: column; gap: 2px; max-width: 760px; max-height: 320px; overflow: auto; margin-bottom: 14px; padding: 6px; background: var(--flaeche2); border: 1px solid var(--linie2); border-radius: 8px; }
+.wl-treffer[hidden], #wlFund[hidden], #elFund[hidden] { display: none; }
+.wl-treffer button { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; text-align: left; background: transparent; border-color: transparent; }
+.wl-treffer button:hover { background: #ffffff0d; }
+.wl-treffer i { margin-left: auto; font-style: normal; font-size: 12px; color: var(--akzent); }
+.wl-treffer .drin i { color: var(--plus); }
+.wl-spalten { display: grid; grid-template-columns: minmax(300px, 390px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.wl-rahmen { max-height: calc(100vh - 270px); min-height: 160px; overflow: auto; }
+.wl-spalten td { vertical-align: middle; }
+.wl-spalten td.z > span.klein, .wl-name > span { display: block; line-height: 1.2; }
+.wl-name { max-width: 170px; overflow: hidden; }
+.wl-wahl { display: block; width: 100%; padding: 0; background: none; border: 0; border-radius: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+tr.wl-aktiv, tbody tr.wl-aktiv:hover { background: #4c9be822; }
+tr.wl-aktiv td:first-child { box-shadow: inset 3px 0 0 var(--akzent); }
+#wlDetail > .karte { margin-bottom: 14px; }
+#wlDetail h3 { margin: 0 0 8px; font-size: 15px; }
+.wl-titel { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.wl-titel h2 { margin: 0; font-size: 18px; color: var(--text); }
+.wl-elliott { flex: none; padding: 6px 12px; border-radius: 6px; background: var(--akzent2); color: #fff; }
+.wl-elliott:hover { background: var(--akzent); }
+.wl-kurs { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.wl-kurs b { font-size: 24px; font-weight: 600; }
+.wl-spanne { display: flex; gap: 10px; align-items: center; margin-top: 10px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.wl-spanne div { position: relative; flex: 0 1 260px; width: 0; min-width: 90px; height: 4px; border-radius: 2px; background: var(--linie2); }
+.wl-spanne i { position: absolute; top: -4px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: var(--akzent); }
+.wl-spanne em { font-style: normal; white-space: nowrap; }
+.fu-raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 0 24px; }
+.fu-raster > div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--linie); cursor: help; }
+.fu-raster span { color: var(--leise); }
+.fu-raster b { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.fu-jahre { width: auto; margin-top: 14px; }
+.fu-jahre th { cursor: default; }
+.fu-ampeln { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 6px; }
+.fu-ampeln > span { cursor: help; }
+.fu-ampeln i { font-style: normal; font-weight: 700; }
+.fu-ampeln .gut { color: var(--plus); } .fu-ampeln .mittel, .fu-mittel { color: var(--gold); } .fu-ampeln .schlecht { color: var(--minus); }
+@media (max-width: 900px) { .wl-spalten { grid-template-columns: minmax(0, 1fr); } .wl-rahmen { max-height: 46vh; } #wlDetail { scroll-margin-top: 110px; min-height: 100vh; } }

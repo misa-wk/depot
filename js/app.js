@@ -319,7 +319,7 @@
 
   function diagramm(punkte, opt = {}) {
     if (punkte.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
-    const kurs = !!opt.kurs, linien = opt.linien || [], marken = opt.marken || [];
+    const wae = opt.waehrung || '€', kurs = !!opt.kurs, linien = opt.linien || [], marken = opt.marken || [];
     const B = 1000, H = 260, L = 64, U = 24, O = 10;
     const e0 = R.epoch(punkte[0].datum), e1 = Math.max(R.epoch(punkte[punkte.length - 1].datum), e0 + 1);
     const werte = punkte.map(p => p.wert).concat(!kurs && opt.kosten ? punkte.map(p => p.kosten) : [], ...linien.map(l => l.punkte.map(p => p.wert).filter(v => v != null)));
@@ -358,9 +358,9 @@
       <line x1="${x(m.datum)}" x2="${x(m.datum)}" y1="${O}" y2="${H - U}" stroke="${m.farbe}" stroke-width="1.5" ${m.strich ? 'stroke-dasharray="3 3"' : ''} vector-effect="non-scaling-stroke" opacity=".85"/>
       <line x1="${x(m.datum)}" x2="${x(m.datum)}" y1="${O}" y2="${H - U}" stroke="transparent" stroke-width="9"/></g>`).join('');
     const lin = linien.map(l => `<path d="${pfad(l.punkte, p => p.wert, l.stufe)}" fill="none" stroke="${l.farbe}" stroke-width="1.6" ${l.strich ? `stroke-dasharray="${l.strich}"` : ''} vector-effect="non-scaling-stroke"/>`).join('');
-    const legende = [kurs ? [FARBE.wert, 'Kurs in €'] : [FARBE.wert, 'Depotwert'], ...(!kurs && opt.kosten ? [[FARBE.kapital, 'Eingesetztes Kapital (Einstand)']] : []), ...linien.map(l => [l.farbe, l.name]),
+    const legende = [kurs ? [FARBE.wert, 'Kurs in ' + wae] : [FARBE.wert, 'Depotwert'], ...(!kurs && opt.kosten ? [[FARBE.kapital, 'Eingesetztes Kapital (Einstand)']] : []), ...linien.map(l => [l.farbe, l.name]),
       ...[...new Map(marken.map(m => [m.art, m])).values()].map(m => [m.farbe, m.art])].map(([f, t]) => `<span><i style="background:${f}"></i>${esc(t)}</span>`).join('');
-    const fmt = kurs ? v => nf2.format(v) + ' €' : eur, ep = pp => pp.map(p => [R.epoch(p.datum), p.wert]);
+    const fmt = kurs ? v => nf2.format(v) + ' ' + wae : eur, ep = pp => pp.map(p => [R.epoch(p.datum), p.wert]);
     const serien = [{ name: kurs ? 'Kurs' : 'Depotwert', farbe: FARBE.wert, fmt, pp: ep(punkte) }];
     if (!kurs && opt.kosten) serien.push({ name: 'Eingesetztes Kapital', farbe: FARBE.kapital, fmt, pp: punkte.map(p => [R.epoch(p.datum), p.kosten]) });
     linien.forEach(l => serien.push({ name: l.name, farbe: l.farbe, fmt, pp: ep(l.punkte) }));
@@ -2207,6 +2207,7 @@
         case 'klassen': klassen(arg); break;
         case 'einstellungen': einstellungen(); break;
         case 'import': importAnsicht(); break;
+        case 'watchlist': WatchlistAnsicht.zeigen(arg, { Z, esc, meldung, fehlerZeigen, inhalt, neueId, diagramm }); break;
         case 'elliott': ElliottAnsicht.zeigen(arg, { Z, esc, meldung, fehlerZeigen, inhalt, neueId }); break;
         default: uebersicht();
       }

@@ -138,5 +138,12 @@
     return j;
   }
 
-  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf, verlauf };
+  /** Unternehmenskennzahlen zu einem Kürzel (Rohdaten; aufbereitet in fundamental.js) */
+  async function kennzahlen(kuerzel) {
+    const j = await holen('/kennzahlen?s=' + encodeURIComponent(kuerzel));
+    if (!j.daten) throw Object.assign(new Error('Dein Kursdienst kennt noch keine Kennzahlen. Bitte den Programmcode in Cloudflare neu einspielen (Einstellungen → Kursdienst).'), { name: 'KursdienstAlt' });
+    return j.daten;
+  }
+
+  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf, verlauf, kennzahlen, kurse: kurseHolen, devisen };
 })(window);

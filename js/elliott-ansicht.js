@@ -38,17 +38,29 @@
   }
   function speichern() {
     clearTimeout(S.speichernT);
+    const p = C.Z.profil, daten = S.daten;   // festhalten: der Bestand kann bis zum Speichern gewechselt sein
     S.speichernT = setTimeout(async () => {
-      const p = C.Z.profil;
-      try { await Ablage.elliottSpeichern(p, S.daten); statusZeigen('gespeichert'); }
+      try { await Ablage.elliottSpeichern(p, daten); statusZeigen('gespeichert'); }
       catch (e) {
-        if (e.name === 'KonfliktFehler') { C.meldung('Ein anderes Gerät hat Zählungen gespeichert – neuer Stand wird geladen.'); S.daten = null; zeigen(encodeURIComponent(S.key || ''), C); }
+        if (e.name === 'KonfliktFehler') {
+          C.meldung('Ein anderes Gerät hat Zählungen oder die Watchlist geändert – neuer Stand wird geladen. Bitte die letzte Änderung wiederholen.');
+          if (S.daten === daten) S.daten = null;
+          window.dispatchEvent(new HashChangeEvent('hashchange'));   // offene Ansicht neu aufbauen
+        }
         else C.fehlerZeigen(e);
       }
     }, 500);
     statusZeigen('wird gespeichert …');
   }
   function statusZeigen(t) { const s = $('#elStatus'); if (s) s.textContent = t; }
+
+  /** Gemeinsamer Speicher (elliott.json) – die Watchlist ist daten.liste: [{ key: 'y:KÜRZEL', name }] */
+  async function speicher(ctx) {
+    C = ctx;
+    if (S.profilId !== C.Z.profil.id) { S.profilId = C.Z.profil.id; S.daten = null; S.reihen.clear(); S.aktiv = null; S.key = null; }
+    if (!S.daten) { const id = S.profilId, d = normal(await Ablage.elliottLaden(C.Z.profil)); if (id === S.profilId && !S.daten) S.daten = d; }
+    return S.daten;
+  }
 
   /** Kursreihe: langer Verlauf über den Kursdienst (Börsenwährung), sonst die gespeicherten Kurse (Euro) */
   function reiheLaden(key) {
@@ -64,12 +76,12 @@
       if (kuerzel && Kurse.eingerichtet()) {
         try {
           const j = await Kurse.verlauf(kuerzel), hl = j.h && j.l && j.h.length === j.k.length;
-          return { t: j.d.map(epoch), c: j.k, h: hl ? j.h : null, l: hl ? j.l : null, waehrung: j.waehrung || '', quelle: 'Kursdienst (' + kuerzel + ')' + (hl ? '' : ' · nur Schlusskurse – Kursdienst neu einspielen für Tageshoch/-tief') };
+          return { t: j.d.map(epoch), c: j.k, h: hl ? j.h : null, l: hl ? j.l : null, waehrung: j.waehrung || '', kuerzel, quelle: 'Kursdienst (' + kuerzel + ')' + (hl ? '' : ' · nur Schlusskurse – Kursdienst neu einspielen für Tageshoch/-tief') };
         }
         catch (e) { fehler = e.message; if (!id) throw e; }
       }
       const k = id && C.Z.daten.kurse[id];
-      if (k && k.d.length) return { t: k.d.slice(), c: k.c.slice(), waehrung: 'EUR', quelle: 'gespeicherte Kurse in Euro', hinweis: fehler || (kuerzel ? '' : 'Kein Kürzel für den Kursdienst bekannt.') };
+      if (k && k.d.length) return { t: k.d.slice(), c: k.c.slice(), waehrung: 'EUR', kuerzel, quelle: 'gespeicherte Kurse in Euro', hinweis: fehler || (kuerzel ? '' : 'Kein Kürzel für den Kursdienst bekannt.') };
       throw new Error(fehler || 'Für diesen Wert gibt es keine Kurse.');
     })();
     S.reihen.set(key, p);
@@ -115,7 +127,7 @@
       <div class="el-kopf">
         <select id="elWert" title="Wert für die Analyse wählen"><option value="">– Wert wählen –</option>
           ${mitZ.length ? `<optgroup label="Mit Zählung">${mitZ.map(k => opt(k, wertName(k))).join('')}</optgroup>` : ''}
-          ${d.liste.length ? `<optgroup label="Beobachtung (nicht im Depot)">${d.liste.map(x => opt(x.key, x.name + ' · ' + x.key.slice(2))).join('')}</optgroup>` : ''}
+          ${d.liste.length ? `<optgroup label="Watchlist">${d.liste.map(x => opt(x.key, x.name + ' · ' + x.key.slice(2))).join('')}</optgroup>` : ''}
           ${S.key.startsWith('y:') && !d.liste.some(x => x.key === S.key) && !mitZ.includes(S.key) ? opt(S.key, S.key.slice(2)) : ''}
           <optgroup label="Wertpapiere im Datenbestand">${wps.map(w => opt('wp:' + w.id, w.name)).join('')}</optgroup>
         </select>
@@ -133,6 +145,7 @@
       </div></div>
       <div class="karte el-chart-karte"><div id="elChart" class="el-chart"></div></div>
       <div class="karte el-klar" id="elKlar"></div>
+      <div class="karte el-klar" id="elFund"></div>
       <div class="el-spalten">
         <div class="karte"><h3>Zählungen</h3><div id="elZaehl"></div></div>
         <div class="karte"><h3>Auswertung</h3><div id="elAus"></div></div>
@@ -210,6 +223,22 @@
     if (knopf) { S.bearbeiten = false; S.ersetzen = null; allesZeichnen(); C.meldung(neu.length ? 'Neu gezählt.' : 'In diesem Zeitraum findet die App keine stimmige Zählung.'); }
   }
 
+  /** Fundamental-Check neben der Zählung: eigene Aussage, verändert die Zählung und ihre Prozente nicht */
+  async function fundZeigen() {
+    const box = $('#elFund'); if (!box) return;
+    const key = S.key, kuerzel = S.reihe.kuerzel;
+    if (!kuerzel || !Kurse.eingerichtet()) { box.hidden = true; return; }
+    let f = Fundamental.gemerkt(kuerzel);
+    if (!f) {
+      box.innerHTML = '<h3>Fundamental-Check</h3><p class="leise">Kennzahlen werden geladen …</p>';
+      try { f = await Fundamental.laden(kuerzel); }
+      catch (e) { if (S.key === key && $('#elFund')) $('#elFund').innerHTML = `<h3>Fundamental-Check</h3><p class="leise">${esc(e.message)}</p>`; return; }
+      if (S.key !== key || !$('#elFund')) return;
+    }
+    const z = aktiveZ(), n = z && z.punkte.length >= 2 ? EL().naechste(z, S.ent.ansicht.log) : null;
+    $('#elFund').innerHTML = Fundamental.checkHtml(f, esc, n ? n.richtung : 0);
+  }
+
   /** Einschätzung in Worten (für die aktive bzw. erste Primärzählung) */
   function klarZeigen() {
     const box = $('#elKlar'); if (!box) return;
@@ -230,7 +259,7 @@
   }
 
   // ---------- Zeichnen ----------
-  function allesZeichnen() { chartZeichnen(); klarZeigen(); zaehlungenZeigen(); auswertungZeigen(); indikatorenZeigen(); }
+  function allesZeichnen() { chartZeichnen(); klarZeigen(); fundZeigen(); zaehlungenZeigen(); auswertungZeigen(); indikatorenZeigen(); }
 
   /** Achsenwerte: runde Zahlen */
   function teilung(lo, hi, n, log) {
@@ -507,5 +536,5 @@
   let rT = null;
   addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if ($('#elChart') && S.k.length) { chartZeichnen(); indikatorenZeigen(); } }, 200); });
 
-  global.ElliottAnsicht = { zeigen };
+  global.ElliottAnsicht = { zeigen, speicher, speichern };
 })(window);
