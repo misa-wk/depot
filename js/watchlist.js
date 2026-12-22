@@ -8,7 +8,7 @@
   const $ = s => document.querySelector(s);
   let C = null;
   const esc = s => C.esc(s == null ? '' : String(s));
-  const S = { nr: 0, profilId: null, liste: [], daten: null, wahl: '', kurse: new Map(), devisen: { EUR: 1 }, verlauf: new Map(), stand: 0, timer: null };
+  const S = { nr: 0, profilId: null, liste: [], daten: null, wahl: '', kurse: new Map(), devisen: { EUR: 1 }, verlauf: new Map(), stand: 0, timer: null, isin: new Map() };
   const ZEITEN = [['1m', '1 M', 31], ['6m', '6 M', 183], ['1j', '1 J', 365.25], ['5j', '5 J', 1826], ['alles', 'Gesamt', Infinity]];
   let zeit = localStorage.getItem('depot.watchlist.zeit') || '1j';
   let sort = localStorage.getItem('depot.watchlist.sort') || 'name';
@@ -36,6 +36,7 @@
     listeZeigen(); detailZeigen();
     if (arg && innerWidth <= 900 && eintrag(w)) setTimeout(() => { if (nr === S.nr && $('#wlDetail')) $('#wlDetail').scrollIntoView({ block: 'start' }); }, 60);   // nach dem Hochscrollen beim Seitenwechsel
     if (Date.now() - S.stand > 60000 || S.liste.some(x => !S.kurse.has(kuerzelVon(x)))) kurseHolen();
+    isinsErgaenzen();
     clearInterval(S.timer);
     S.timer = setInterval(() => { if (!offen()) clearInterval(S.timer); else if (document.visibilityState === 'visible') kurseHolen(); }, 120000);
   }
@@ -57,18 +58,24 @@
     box.hidden = false; box.innerHTML = '<span class="leise">Suche …</span>';
     // WKN eines Wertpapiers aus dem eigenen Bestand: gleich über dessen ISIN suchen
     const eigen = C.Z.daten.wertpapiere.find(w => w.wkn && w.isin && w.wkn.toUpperCase() === q.toUpperCase());
+    const gesucht = eigen ? eigen.isin : /^[A-Z]{2}[A-Z0-9]{9}\d$/i.test(q) ? q.toUpperCase() : '';   // nach ISIN gesucht: Treffer tragen genau diese
     try {
       const t = await Kurse.suchen(eigen ? eigen.isin : q);
       if (nr !== S.suchNr || !$('#wlTreffer')) return;
       const art = { EQUITY: 'Aktie', ETF: 'ETF', CRYPTOCURRENCY: 'Krypto', FUTURE: 'Rohstoff', INDEX: 'Index', MUTUALFUND: 'Fonds', CURRENCY: 'Währung' };
-      box.innerHTML = t.length ? t.slice(0, 12).map((x, i) => `<button type="button" data-t="${i}" ${eintrag(x.kuerzel) ? 'class="drin"' : ''}><b>${esc(x.name || x.kuerzel)}</b><span class="leise">${esc(x.kuerzel)} · ${esc(x.boerse)}${art[x.art] ? ' · ' + art[x.art] : ''}</span><i>${eintrag(x.kuerzel) ? '✓ in der Liste' : '＋ Hinzufügen'}</i></button>`).join('')
+      box.innerHTML = t.length ? t.slice(0, 12).map((x, i) => `<button type="button" data-t="${i}" ${eintrag(x.kuerzel) ? 'class="drin"' : ''}><b>${esc(x.name || x.kuerzel)}</b><span class="leise">${esc(x.kuerzel)} · ${esc(x.boerse)}${art[x.art] ? ' · ' + art[x.art] : ''} · <span data-isin="${i}">${isinText(x.kuerzel, gesucht)}</span></span><i>${eintrag(x.kuerzel) ? '✓ in der Liste' : '＋ Hinzufügen'}</i></button>`).join('')
         : `<span class="leise">Nichts gefunden zu „${esc(q)}“. Probiere den Namen oder die ISIN.</span>`;
       box.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
         const x = t[+b.dataset.t];
-        if (!eintrag(x.kuerzel)) { S.liste.push({ key: 'y:' + x.kuerzel, name: x.name || x.kuerzel }); ElliottAnsicht.speichern(); C.meldung(`„${x.name || x.kuerzel}“ ist auf der Watchlist.`); }
+        if (!eintrag(x.kuerzel)) { S.liste.push({ key: 'y:' + x.kuerzel, name: x.name || x.kuerzel, ...(gesucht || S.isin.get(x.kuerzel) ? { isin: gesucht || S.isin.get(x.kuerzel) } : {}) }); ElliottAnsicht.speichern(); C.meldung(`„${x.name || x.kuerzel}“ ist auf der Watchlist.`); }
         feld.value = ''; box.hidden = true;
-        waehlen(x.kuerzel); kurseHolen();
+        waehlen(x.kuerzel); kurseHolen(); isinsErgaenzen();
       });
+      if (!gesucht && t.length) {
+        S.isinFehler = false;
+        try { await isinsSuchen(t.slice(0, 12)); } catch (e) { S.isinFehler = true; }
+        if (nr === S.suchNr) box.querySelectorAll('[data-isin]').forEach(s => { s.innerHTML = isinText(t[+s.dataset.isin].kuerzel); });
+      }
     } catch (e) { if (nr === S.suchNr && $('#wlTreffer')) box.innerHTML = `<span class="leise">${esc(e.message)}</span>`; }
   }
   function waehlen(k) {
@@ -100,6 +107,37 @@
     if (offen()) { listeZeigen(); kopfZeigen(); if (S.liste.some(x => !S.kurse.has(kuerzelVon(x))) && !S.fehler) kurseHolen(); }
   }
 
+  /** ISINs zu [{ kuerzel, name }] in S.isin nachschlagen (null = nicht sicher bestätigt): erst eigener Bestand, sonst Kursdienst */
+  async function isinsSuchen(liste) {
+    const fehlt = liste.filter(x => {
+      if (S.isin.has(x.kuerzel)) return false;
+      const w = C.Z.daten.wertpapiere.find(w => w.yahoo === x.kuerzel && w.isin);
+      if (w) S.isin.set(x.kuerzel, w.isin);
+      return !w;
+    });
+    if (!fehlt.length || !Kurse.eingerichtet()) return;
+    const t = await Kurse.isins(fehlt);
+    S.isinAlt = !t;
+    if (t) fehlt.forEach(x => S.isin.set(x.kuerzel, t[x.kuerzel] ? t[x.kuerzel].isin : null));
+  }
+  /** Fehlende ISINs der Watchlist ergänzen und mit der Liste speichern */
+  async function isinsErgaenzen() {
+    const daten = S.daten, offene = S.liste.filter(x => !x.isin);
+    if (!offene.length) return;
+    S.isinFehler = false;
+    try { await isinsSuchen(offene.map(x => ({ kuerzel: kuerzelVon(x), name: x.name }))); } catch (e) { S.isinFehler = true; }
+    if (S.daten !== daten) return;   // Bestand gewechselt oder neu geladen
+    let neu = false;
+    S.liste.forEach(x => { const i = S.isin.get(kuerzelVon(x)); if (!x.isin && i) { x.isin = i; neu = true; } });
+    if (neu) ElliottAnsicht.speichern();
+    if (offen()) { listeZeigen(); kopfZeigen(); }
+  }
+  function isinText(k, isin) {
+    if (isin || S.isin.get(k)) return 'ISIN ' + esc(isin || S.isin.get(k));
+    if (S.isin.has(k)) return '<span title="Zu diesem Kürzel ließ sich keine ISIN sicher bestätigen. Kryptowährungen, Rohstoffe und Indizes haben meist keine.">keine ISIN gefunden</span>';
+    if (S.isinAlt) return '<span title="Bitte den Programmcode des Kursdienstes in Cloudflare neu einspielen">ISIN: Kursdienst veraltet</span>';
+    return S.isinFehler ? '<span title="Die ISIN-Abfrage hat gerade nicht geklappt. Später noch einmal versuchen.">ISIN gerade nicht abrufbar</span>' : 'ISIN …';
+  }
   // ---------- Liste links ----------
   function sortiert() {
     const q = x => S.kurse.get(kuerzelVon(x));
@@ -112,7 +150,7 @@
     box.innerHTML = `<div class="tabelle-rahmen wl-rahmen"><table><thead><tr>
         <th data-s="name" class="${sort === 'name' ? 'sortiert auf' : ''}" title="Nach Name sortieren">Wert</th><th class="z" style="cursor:default" title="Letzter Kurs in der Währung der Börse">Kurs</th><th data-s="heute" class="z ${sort === 'heute' ? 'sortiert' : ''}" title="Veränderung gegenüber dem Schlusskurs des vorigen Handelstags. Klick: nach Tagesveränderung sortieren">Heute</th><th style="cursor:default"></th></tr></thead>
       <tbody>${sortiert().map(x => { const k = kuerzelVon(x), q = S.kurse.get(k), h = heute(q);
-        return `<tr class="klickbar${k === S.wahl ? ' wl-aktiv' : ''}" data-k="${esc(k)}"><td class="wl-name" title="${esc(x.name)}"><button type="button" class="wl-wahl">${esc(x.name)}</button><span class="leise klein">${esc(k)}</span></td>
+        return `<tr class="klickbar${k === S.wahl ? ' wl-aktiv' : ''}" data-k="${esc(k)}"><td class="wl-name" title="${esc(x.name)}"><button type="button" class="wl-wahl">${esc(x.name)}</button><span class="leise klein">${esc(k)}${x.isin ? `<small title="ISIN"> · ${esc(x.isin)}</small>` : ''}</span></td>
           <td class="z">${!q ? '<span class="leise">…</span>' : q.kurs == null ? '<span class="leise" title="Für dieses Kürzel liefert der Kursdienst keinen Kurs">kein Kurs</span>' : `${fmt(q.kurs)}<span class="leise klein">${esc(q.waehrung)}</span>`}</td>
           <td class="z ${farbe(h)}">${proz(h)}</td><td class="aktionen"><button class="weg rot" data-weg title="Von der Watchlist nehmen" aria-label="${esc(x.name)} von der Watchlist nehmen">✕</button></td></tr>`; }).join('')}</tbody></table></div>
       <p class="leise klein">${S.fehler ? `<span class="minus">${esc(S.fehler)}</span>` : S.stand ? 'Stand ' + new Date(S.stand).toLocaleTimeString('de-DE', { timeStyle: 'short' }) + ' Uhr · Kurse je nach Börse bis zu 15 Minuten verzögert' : 'Kurse werden geladen …'}</p>`;
@@ -142,7 +180,7 @@
     const box = $('#wlKopf'), x = eintrag(S.wahl); if (!box || !x) return;
     const q = S.kurse.get(S.wahl), h = heute(q), f = q && S.devisen[q.waehrung], fu = Fundamental.gemerkt(S.wahl);
     const spanne = q && q.kurs != null && fu && fu.hoch52 > fu.tief52 ? Math.max(0, Math.min(1, (q.kurs - fu.tief52) / (fu.hoch52 - fu.tief52))) : null;
-    box.innerHTML = `<div class="wl-titel"><div><h2>${esc((fu && fu.name) || x.name)}</h2><span class="leise klein">${esc(S.wahl)}${fu && fu.sektor ? ' · ' + esc(fu.sektor) : ''}</span></div>
+    box.innerHTML = `<div class="wl-titel"><div><h2>${esc((fu && fu.name) || x.name)}</h2><span class="leise klein">${esc(S.wahl)} · ${isinText(S.wahl, x.isin)}${fu && fu.sektor ? ' · ' + esc(fu.sektor) : ''}</span></div>
         <a class="wl-elliott" href="#elliott/${encodeURIComponent(x.key)}" title="Elliott-Wellen-Analyse für diesen Wert öffnen">Elliott-Wellen ›</a></div>
       ${q && q.kurs != null ? `<div class="wl-kurs"><b>${fmt(q.kurs)} ${esc(q.waehrung)}</b><span class="${farbe(h)}" title="Veränderung gegenüber dem Schlusskurs des vorigen Handelstags">${q.vortag ? (q.kurs > q.vortag ? '+' : '') + fmt(q.kurs - q.vortag) + ' (' + proz(h) + ')' : ''}</span>
         ${q.waehrung !== 'EUR' && f ? `<span class="leise" title="Umgerechnet mit dem aktuellen Devisenkurs">≈ ${fmt(q.kurs * f)} €</span>` : ''}

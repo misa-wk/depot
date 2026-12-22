@@ -470,7 +470,9 @@ ol.anleitung li { margin-bottom: 4px; }
 .wl-rahmen { max-height: calc(100vh - 270px); min-height: 160px; overflow: auto; }
 .wl-spalten td { vertical-align: middle; }
 .wl-spalten td.z > span.klein, .wl-name > span { display: block; line-height: 1.2; }
-.wl-name { max-width: 170px; overflow: hidden; }
+.wl-name { max-width: 190px; overflow: hidden; }
+.wl-name > span { white-space: nowrap; }
+.wl-name small { font-size: 10.5px; }
 .wl-wahl { display: block; width: 100%; padding: 0; background: none; border: 0; border-radius: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 tr.wl-aktiv, tbody tr.wl-aktiv:hover { background: #4c9be822; }
 tr.wl-aktiv td:first-child { box-shadow: inset 3px 0 0 var(--akzent); }

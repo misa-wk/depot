@@ -9,6 +9,8 @@
  *  GET /suche?q=IE00BJ0KDQ92                     → passende Yahoo-Kürzel zu Name, ISIN oder WKN (WKN über OpenFIGI)
  *  GET /kennzahlen?s=SAP.DE                      → Unternehmenskennzahlen (Bewertung, Wachstum, Bilanz, Dividende)
  *
+ *  GET /isin?s=AMD,SAP.DE&name=Advanced+Micro|SAP → geprüfte ISIN/WKN je Kürzel (onvista, Gegenprobe über OpenFIGI)
+ *
  *  Zugangsschlüssel (empfohlen): In Cloudflare unter Einstellungen → Variablen und Geheimnisse ein Geheimnis
  *  „SCHLUESSEL“ anlegen. Dann antwortet der Dienst nur, wenn die App denselben Schlüssel mitschickt
  *  (Depot-App: Einstellungen → Kursdienst). Ohne SCHLUESSEL ist der Dienst für die Depot-App offen.
@@ -103,6 +105,38 @@ async function wknKuerzel(wkn) {
   const us = l.find(x => x.exchCode === 'US' && !/^[A-Z]{4}[FY]$/.test(x.ticker)), de = l.find(x => x.exchCode === 'GR'), x = us || de || l[0];
   return x ? { kuerzel: us ? us.ticker.replace('/', '-') : de ? de.ticker + '.DE' : null, name: x.name } : null;
 }
+/** Kürzel → ISIN: Vorschläge von onvista, gültig nur, wenn OpenFIGI die ISIN an derselben Börse mit demselben Kürzel führt */
+const PLATZ = { '': ['US'], DE: ['GY', 'GR'], F: ['GF', 'GR'], MU: ['GM'], SG: ['GS'], DU: ['GD'], HM: ['GH'], BE: ['GB'], L: ['LN'], PA: ['FP'], AS: ['NA'], BR: ['BB'], MI: ['IM'], MC: ['SM', 'SQ'],
+  SW: ['SW', 'SE'], VI: ['AV'], ST: ['SS'], OL: ['NO'], CO: ['DC'], HE: ['FH'], TO: ['CT', 'CN'], HK: ['HK'], T: ['JT', 'JP'], AX: ['AT', 'AU'] };
+async function isinsZu(kuerzel, namen) {
+  const glatt = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const offen = [], fragen = new Set(), erg = {};
+  kuerzel.forEach((k, i) => {
+    const m = k.toUpperCase().match(/^([^.=^]+)(?:\.([A-Z]+))?$/), orte = m && PLATZ[m[2] || ''];
+    if (!orte) return;
+    offen.push({ k, basis: glatt(m[1]), orte });
+    const w = (namen[i] || '').replace(/[,.()]/g, ' ').split(/\s+/).filter(Boolean);
+    [m[1].replace('-', '.'), w.slice(0, 2).join(' '), w[0]].filter(Boolean).forEach(f => fragen.add(f.toUpperCase()));
+  });
+  if (!offen.length) return erg;
+  const listen = await Promise.all([...fragen].slice(0, 30).map(async f => {
+    const r = await fetch(`https://api.onvista.de/api/v1/instruments/search/facet?perType=5&searchValue=${encodeURIComponent(f)}`, { headers: KOPF });
+    return r.ok ? ((await r.json()).facets || []).filter(x => x.type === 'STOCK' || x.type === 'FUND').flatMap(x => (x.results || []).map((y, rang) => ({ ...y, rang }))) : [];
+  }));
+  const alle = listen.flat().filter(x => x.isin).map(x => ({ ...x, rang: x.rang - (offen.some(o => o.basis === glatt(x.symbol)) ? 10 : 0) })).sort((a, b) => a.rang - b.rang);   // gleiches Kürzel zuerst, dann beste Treffer jeder Frage
+  const kand = [...new Map(alle.map(x => [x.isin, x])).values()].slice(0, 30);   // höchstens 3 OpenFIGI-Abfragen (Grenze: 25 je Minute)
+  for (let i = 0; i < kand.length && offen.some(o => !erg[o.k]); i += 10) {
+    const teil = kand.slice(i, i + 10);
+    const r = await fetch('https://api.openfigi.com/v3/mapping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(teil.map(x => ({ idType: 'ID_ISIN', idValue: x.isin }))) });
+    if (!r.ok) { if (Object.keys(erg).length) break; throw new Error('OpenFIGI ' + r.status); }
+    const j = await r.json();
+    offen.filter(o => !erg[o.k]).forEach(o => {
+      const n = teil.findIndex((x, t) => ((j[t] || {}).data || []).some(d => o.orte.includes(d.exchCode) && glatt(d.ticker) === o.basis));
+      if (n >= 0) erg[o.k] = { isin: teil[n].isin, wkn: teil[n].wkn || '' };
+    });
+  }
+  return erg;
+}
 async function suche(q) {
   q = q.trim();
   if (/^(?=.*\d)[A-Za-z0-9]{6}$/.test(q)) {
@@ -149,8 +183,9 @@ export default {
         return antwort(await verlauf(url.searchParams.get('s') || '', von), herkunft);
       }
       if (url.pathname === '/kennzahlen') return antwort(await kennzahlen(url.searchParams.get('s') || ''), herkunft);
+      if (url.pathname === '/isin') return antwort({ treffer: await isinsZu((url.searchParams.get('s') || '').split(',').filter(Boolean).slice(0, 15), (url.searchParams.get('name') || '').split('|')) }, herkunft);
       if (url.pathname === '/suche') return antwort({ treffer: await suche(url.searchParams.get('q') || '') }, herkunft);
-      return antwort({ dienst: 'Kursdienst Depot-App', wege: ['/kurse', '/tag', '/verlauf', '/suche', '/kennzahlen'] }, herkunft);
+      return antwort({ dienst: 'Kursdienst Depot-App', wege: ['/kurse', '/tag', '/verlauf', '/suche', '/kennzahlen', '/isin'] }, herkunft);
     } catch (x) { return antwort({ fehler: x.message }, herkunft, 502); }
   }
 };

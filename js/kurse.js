@@ -145,5 +145,16 @@
     return j.daten;
   }
 
-  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf, verlauf, kennzahlen, kurse: kurseHolen, devisen };
+  /** Geprüfte ISINs zu Kürzeln [{ kuerzel, name }]: { Kürzel: { isin, wkn } }; undefined, wenn der Kursdienst das noch nicht kann */
+  async function isins(liste) {
+    const erg = {};
+    for (let i = 0; i < liste.length; i += 12) {
+      const l = liste.slice(i, i + 12);
+      const t = (await holen('/isin?s=' + encodeURIComponent(l.map(x => x.kuerzel).join(',')) + '&name=' + encodeURIComponent(l.map(x => (x.name || '').replace(/\|/g, ' ')).join('|')))).treffer;
+      if (!t) return undefined;
+      Object.assign(erg, t);
+    }
+    return erg;
+  }
+  global.Kurse = { eingerichtet: () => !!DIENST(), aktualisieren, kandidaten, pruefen, suchen, tagesverlauf, verlauf, kennzahlen, isins, kurse: kurseHolen, devisen };
 })(window);

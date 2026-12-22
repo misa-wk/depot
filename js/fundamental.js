@@ -87,7 +87,7 @@
     neu('KBV', zahl(f.kbv, 2), 'Kurs-Buchwert-Verhältnis: Börsenwert geteilt durch das Eigenkapital.');
     neu('Gewinn je Aktie', f.eps == null ? '–' : zahl(f.eps, 2) + ' ' + f.w, 'Gewinn der letzten 12 Monate je Aktie.');
     neu('Dividendenrendite', f.div ? proz(f.div) : f.art === 'EQUITY' ? 'keine' : '–', 'Jährliche Dividende im Verhältnis zum Kurs.');
-    neu('Dividendenabschlag', datum(f.exTag), 'Letzter bekannter Ex-Tag: Wer die Aktie vor diesem Tag hatte, bekam die Dividende.');
+    if (f.exTag * 1000 > Date.now() - 550 * 864e5) neu('Dividendenabschlag', datum(f.exTag), 'Letzter bekannter Ex-Tag: Wer die Aktie vor diesem Tag hatte, bekam die Dividende.');
     neu('Umsatz (12 Monate)', gross(f.umsatz, f.fw), 'Umsatz der letzten 12 Monate in der Währung der Bilanz.');
     neu('Umsatzwachstum', proz(f.wachstum, true), 'Letztes Quartal gegenüber dem Vorjahresquartal.');
     neu('Nettomarge', proz(f.marge), 'Wie viel vom Umsatz als Gewinn übrig bleibt.');
