@@ -788,7 +788,7 @@
       kapital: 'Höchstes eigenes Geld, das im Zeitraum gleichzeitig im Depot steckte: Wert am Anfang plus Käufe minus Verkäufe, an seinem höchsten Stand.\nVerkaufserlöse, die wieder angelegt wurden, zählen nicht doppelt.',
       kurs: 'Kursgewinn: Wertänderung der Wertpapiere im Zeitraum, Käufe und Verkäufe herausgerechnet. Gewinne/Verluste aus Verkäufen sind enthalten (Verkaufserlös netto, also nach Steuern). Ohne Dividenden.',
       div: 'Im Zeitraum erhaltene Ausschüttungen – netto, also nach Abzug der Steuern (so wie sie gutgeschrieben wurden).',
-      real: 'Realisiert: Gewinne/Verluste aus Verkäufen im Zeitraum – Verkaufserlös minus Kaufwert der verkauften Stücke.\nNach Steuern und Gebühren: Der Erlös ist der Betrag, der gutgeschrieben wurde (nach Abzug von Gebühren und einbehaltener Steuer); der Kaufwert enthält die Kaufgebühren.',
+      real: 'Davon realisiert: Gewinne/Verluste aus Verkäufen im Zeitraum. Der Betrag steckt schon im Kursgewinn und im Gewinn im Zeitraum – nicht noch einmal dazurechnen.\nEr zählt ab dem Kauf, der Gewinn im Zeitraum erst ab Beginn des Zeitraums. Deshalb kann er auch höher sein als der Gewinn im Zeitraum.\n\nBerechnung: Verkaufserlös minus Kaufwert der verkauften Stücke.\nNach Steuern und Gebühren: Der Erlös ist der Betrag, der gutgeschrieben wurde (nach Abzug von Gebühren und einbehaltener Steuer); der Kaufwert enthält die Kaufgebühren.',
       heute: 'Veränderung seit dem letzten Handelstag.',
       depotwert: 'Was alle Wertpapiere am Ende des Zeitraums wert sind.',
       anfang: 'Was die Wertpapiere am Tag vor Beginn des Zeitraums wert waren.',
@@ -813,11 +813,11 @@
           ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), DT.gewinn)}
           ${kenn('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}
           ${kenn('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}
+          ${kenn('davon realisiert <span class="klein">nach Steuern</span>', eur(realisiert, true), farbe(realisiert), DT.real)}
           ${kenn('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}
           ${kenn('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}
           ${kenn('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
           ${kenn('Dividenden <span class="klein">netto</span>', eur(e.dividenden), '', DT.div)}
-          ${kenn('Realisiert <span class="klein">nach Steuern</span>', eur(realisiert, true), farbe(realisiert), DT.real)}
           ${tag ? kenn('Heute', eur(tag.diff, true) + ` <span class="klein">${proz(tag.proz)}</span>`, farbe(tag.diff), DT.heute) : ''}
         </div>
       </div>
@@ -829,8 +829,8 @@
         <div><h2>Rendite</h2><div class="karte"><table class="dash-tab"><tbody>
           <tr><td class="leise klein">seit ${datumDE(zr.von)}</td><td class="z leise klein">in EUR</td></tr>
           ${zeile('Depotwert', eur(wert), '', DT.depotwert)}${zeile('Wert am Anfang', eur(e.wertVon), '', DT.anfang)}${zeile('Käufe', eur(e.zufluss), '', DT.kaeufe)}${zeile('Verkäufe', eur(e.abfluss), '', DT.verkaeufe)}
-          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}${zeile('Dividenden (netto)', eur(e.dividenden), '', DT.div)}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern)}
-          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('Höchstes eingesetztes Geld', eur(maxKapital), '', DT.kapital)}${zeile('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}${zeile('Realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}
+          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}${zeile('davon realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}${zeile('Dividenden (netto)', eur(e.dividenden), '', DT.div)}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern)}
+          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('Höchstes eingesetztes Geld', eur(maxKapital), '', DT.kapital)}${zeile('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}
           ${zeile('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}${zeile('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}${zeile('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
         </tbody></table></div></div>
         <div><h2 class="zeile-h">Allokation ${tx.length ? `<select id="dashKlasse">${tx.map((t, i) => `<option value="${i}" ${i === auf.nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}<a href="#klassen${auf.nr >= 0 ? '/' + auf.nr : ''}" class="mehr">Alle Analysen →</a></h2>
