@@ -518,7 +518,7 @@
     const x = z => L + (B - L - Rr) * (z - z0) / (z1 - z0), y = w => O + (H - O - U) * (1 - (w - min) / (max - min));
     const linie = pp.map((p, i) => (i ? 'L' : 'M') + x(p.z).toFixed(1) + ' ' + y(p.wert).toFixed(1)).join(' ');
     const flaeche = linie + ` L${x(pp[pp.length - 1].z).toFixed(1)} ${y(basis).toFixed(1)} L${x(z0).toFixed(1)} ${y(basis).toFixed(1)} Z`;
-    const fmt = w => opt.prozent ? nf2.format(w * 100) + ' %' : nf0.format(w) + ' €';
+    const fmt = w => opt.prozent ? nf2.format(w * 100) + ' %' : (opt.kurs ? nf2 : nf0).format(w) + ' €';
     const gitter = [];
     for (let k = 0; k <= 4; k++) { const w = min + (max - min) * k / 4; gitter.push(`<line x1="${L}" x2="${B - Rr}" y1="${y(w)}" y2="${y(w)}" stroke="#2e2e2e"/><text x="${opt.prozent ? B - Rr + 6 : L - 6}" y="${y(w) + 4}" fill="#8a8a8a" font-size="11" ${opt.prozent ? '' : 'text-anchor="end"'}>${fmt(w)}</text>`); }
     const uhr = z => new Date(z).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -531,13 +531,13 @@
       : `<path d="${flaeche}" fill="rgba(76,155,232,.16)"/>`;
     const fk = { B, H, L, Rr, O, U, t0: z0, t1: z1, zeit: 'uhr', yv: y,
       serien: [opt.prozent ? { name: 'Veränderung zum Vortag', farbe: '#bbb', fmt: w => `<span class="${farbe(w)}">${proz(w)}</span>`, pp: pp.map(p => [p.z, p.wert]) }
-        : { name: 'Depotwert', farbe: FARBE.wert, fmt: eur, pp: pp.map(p => [p.z, p.wert]) }],
+        : { name: opt.kurs ? 'Kurs' : 'Depotwert', farbe: FARBE.wert, fmt: eur, pp: pp.map(p => [p.z, p.wert]) }],
       zusatz: opt.prozent ? null : w => w[0] == null ? [] : [[FARBE.kapital, 'zum Vortag', `<span class="${farbe(w[0] - basis)}">${eur(w[0] - basis, true)}</span>`]] };
     return `${fkHtml(`<svg viewBox="0 0 ${B} ${H}" preserveAspectRatio="none">${gitter.join('')}${achse.join('')}${flaechen}
       <line x1="${L}" x2="${B - Rr}" y1="${yb}" y2="${yb}" stroke="#9b9b9b" stroke-width="1.2" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>
       <path d="${linie}" fill="none" stroke="${opt.prozent ? '#bbb' : FARBE.wert}" stroke-width="${opt.prozent ? 1 : 2}" vector-effect="non-scaling-stroke"/></svg>`, fk)}
       <div class="legende">${opt.prozent ? `<span><i style="background:${letzt >= 0 ? FARBE.kauf : FARBE.verkauf}"></i>Veränderung zum Vortag: ${proz(letzt)}</span>`
-        : `<span><i style="background:${FARBE.wert}"></i>Depotwert (${uhr(pp[pp.length - 1].z)} Uhr)</span><span><i style="background:${FARBE.kapital}"></i>Schlussstand Vortag: ${eur(basis)}</span>`}
+        : `<span><i style="background:${FARBE.wert}"></i>${opt.kurs ? 'Kurs' : 'Depotwert'} (${uhr(pp[pp.length - 1].z)} Uhr)</span><span><i style="background:${FARBE.kapital}"></i>${opt.kurs ? 'Schlusskurs' : 'Schlussstand'} Vortag: ${eur(basis)}</span>`}
         ${opt.hinweis ? `<span class="leise">${opt.hinweis}</span>` : ''}</div>`;
   }
   /** Depotwert im Tagesverlauf: lädt die 5-Minuten-Kurse (5 Min. zwischengespeichert) und zeichnet die Übersicht danach neu */
@@ -553,7 +553,7 @@
       if (!tagesWerte.laeuft && Kurse.eingerichtet()) {
         tagesWerte.laeuft = true;
         Kurse.tagesverlauf(Z.daten, ids).then(d => { Z.tagCache = { schluessel, zeit: Date.now(), d }; }).catch(() => { Z.tagCache = { schluessel, zeit: Date.now(), d: null }; })
-          .finally(() => { tagesWerte.laeuft = false; if (Z.zeit.art === '1t' && /^#?(uebersicht)?$/.test(location.hash.replace('#', '')) ) { zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false; } });
+          .finally(() => { tagesWerte.laeuft = false; const box = $('#wpTag'); if (box) { box.innerHTML = wpTagHtml(box.dataset.wp); return; } if (Z.zeit.art === '1t' && /^#?(uebersicht)?$/.test(location.hash.replace('#', '')) ) { zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false; } });
       }
       if (!c || c.schluessel !== schluessel) return { laedt: true, basis };
     }
@@ -1060,6 +1060,15 @@
     return tabelle(name, spalten, lose, { sort: { i: 0, auf: true }, klick: mitName ? (r => '#wp/' + r.wp) : null, fuss, fuellen });
   }
 
+  /** Zeitraum „1 T“ beim einzelnen Wertpapier: Kurs über den Tag. Wird nach dem Laden allein neu gezeichnet, damit Eingaben auf der Seite bleiben */
+  function wpTagHtml(id) {
+    if (!(heute() || {})[id]) return '<p class="leise">Für dieses Wertpapier gibt es keinen aktuellen Tageskurs. Wähle oben einen längeren Zeitraum.</p>';
+    const tw = tagesWerte([{ wp: id, stueck: 1 }]);
+    if (tw.laedt) return `<p class="leise">${Kurse.eingerichtet() ? 'Tagesverlauf wird geladen …' : 'Der Tagesverlauf braucht den Kursdienst (Einstellungen → Kursdienst).'}</p>`;
+    const tag = tw.pp.length ? new Date(tw.pp[tw.pp.length - 1].z) : null;
+    return (tag && tag.toDateString() !== new Date().toDateString() ? `<p class="leise klein" style="margin-top:0">Letzter Handelstag: ${tag.toLocaleDateString('de-DE')}</p>` : '') + tagesDiagramm(tw.pp, tw.basis, { kurs: true, hinweis: tw.hinweis });
+  }
+
   function wertpapier(id) {
     const w = Z.wpCache.get(id);
     if (!w) { location.hash = '#bestaende'; return; }
@@ -1074,9 +1083,11 @@
     const sma200 = dOpt.sma200 ? R.gleitend(Z.daten, id, 200) : null, sma50 = dOpt.sma50 ? R.gleitend(Z.daten, id, 50) : null;
     const kursPunkte = (() => {
       const kk = Z.daten.kurse[id]; if (!kk) return [];
-      const v = R.epoch(zr.von), b = R.epoch(zr.bis), r = [];
+      const v = R.epoch(zr.von), b = R.epoch(zr.bis), r = [], punkt = i => ({ datum: R.datumAus(kk.d[i]), wert: kk.c[i], kosten: 0, s200: sma200 && sma200(i), s50: sma50 && sma50(i) });
       for (let i = 0; i < kk.d.length; i++) if (kk.d[i] >= v && kk.d[i] <= b)
-        r.push({ datum: R.datumAus(kk.d[i]), wert: kk.c[i], kosten: 0, s200: sma200 && sma200(i), s50: sma50 && sma50(i) });
+        r.push(punkt(i));
+      // nur ein Kurs im Zeitraum (z. B. montags „Lfd. Woche“): mit dem letzten Schlusskurs davor beginnen
+      if (r.length === 1) { let i = kk.d.length - 1; while (i >= 0 && kk.d[i] >= v) i--; if (i >= 0) r.unshift(punkt(i)); }
       const schritt = Math.max(1, Math.floor(r.length / 300)); return r.filter((_, i) => i % schritt === 0 || i === r.length - 1);
     })();
     const diaLinien = [];
@@ -1102,7 +1113,9 @@
         <div class="kachel"><div class="titel">Gewinn seit Kauf</div><div class="wert ${farbe(sum(p => p.gewinn))}">${eur(sum(p => p.gewinn), true)}</div><div class="unter">${proz(sum(p => p.kosten) ? sum(p => p.gewinn) / sum(p => p.kosten) : null)} · Dividenden ${eur(sum(p => p.dividenden))}${Math.abs(sum(p => p.abgaben || 0)) > 0.005 ? ' · Steuern/Gebühren ' + eur(sum(p => p.abgaben || 0), true) : ''}</div></div>
         <div class="kachel"><div class="titel">Gewinn im Zeitraum</div><div class="wert ${farbe(sum(p => p.zrGewinn))}">${eur(sum(p => p.zrGewinn), true)}</div><div class="unter">nur heutiger Bestand</div></div>
       </div>
-      ${kursPunkte.length > 1 ? `<h2>Kursverlauf <a href="#elliott/${encodeURIComponent('wp:' + id)}" class="klein el-link" title="Elliott-Wellen-Analyse für dieses Wertpapier öffnen">Elliott-Analyse ›</a></h2><div class="karte diagramm">${diagramm(kursPunkte, { kurs: true, art: 'wp', linien: diaLinien, marken: diaMarken })}</div>` : ''}
+      <h2>Kursverlauf <a href="#elliott/${encodeURIComponent('wp:' + id)}" class="klein el-link" title="Elliott-Wellen-Analyse für dieses Wertpapier öffnen">Elliott-Analyse ›</a></h2>
+      ${Z.zeit.art === '1t' ? `<div class="karte diagramm" id="wpTag" data-wp="${esc(id)}">${wpTagHtml(id)}</div>`
+        : `<div class="karte diagramm">${kursPunkte.length > 1 ? diagramm(kursPunkte, { kurs: true, art: 'wp', linien: diaLinien, marken: diaMarken }) : '<p class="leise">Für diesen Zeitraum gibt es keine Kurse. Wähle oben einen längeren Zeitraum.</p>'}</div>`}
       <h2>Jeder einzelne Kauf</h2>
       ${lose.length ? postenTabelle('wpPosten', lose, false, sum) : '<p class="leise">Kein Bestand mehr.</p>'}
       ${lose.length ? verkaufVorschauHtml(depotsMit) : ''}
