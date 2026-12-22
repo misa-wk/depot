@@ -229,7 +229,7 @@ th.ziel { box-shadow: inset 3px 0 0 var(--akzent); }
 .kl-tabelle tr.kl-wp td.name { color: var(--leise); }
 .kl-punkt { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
 /* Übersicht (Dashboard) */
-.dash-kopf { display: grid; grid-template-columns: 230px minmax(240px, 1fr) minmax(320px, 1.4fr); gap: 28px; align-items: center; margin: 12px 0 4px; padding: 16px 20px; }
+.dash-kopf { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 28px; align-items: center; margin: 12px 0 4px; padding: 16px 20px; }
 .dash-ring { width: 220px; height: 220px; display: block; }
 .dash-ring path:hover { opacity: .8; }
 .ring-wert { font-size: 21px; font-weight: 600; fill: var(--text); }
@@ -237,7 +237,13 @@ th.ziel { box-shadow: inset 3px 0 0 var(--akzent); }
 .dash-name { font-size: 18px; margin-bottom: 12px; }
 .dash-wert { font-size: 34px; font-weight: 600; margin: 2px 0 10px; }
 .dash-mini td { padding: 2px 16px 2px 0; border: 0; font-size: 13px; color: var(--leise); }
-.dash-kennzahlen { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 22px; }
+.dash-kennzahlen { display: grid; grid-template-columns: repeat(var(--dk-n, 4), minmax(0, 1fr)); gap: 16px 22px; align-items: end; }
+.dk-neu, .dk-heute { grid-column-start: 1; }
+/* breit: Kennzahlen so hoch wie der Block mit dem Depotwert, "Heute" schliesst unten mit "Investiert im Zeitraum" ab */
+.dash-rechts { display: grid; grid-template-columns: fit-content(400px) minmax(0, 1fr); gap: 44px; align-items: stretch; }
+.dash-rechts .dash-kennzahlen { align-content: space-between; }
+@media (min-width: 1451px) and (max-width: 2149px) { .dash-rechts .dash-kennzahlen { row-gap: 6px; } }
+@media (min-width: 2150px) { .dash-kennzahlen { grid-template-columns: repeat(calc(var(--dk-n, 4) + 4), minmax(0, 1fr)); } .dk-neu { grid-column-start: auto; } }
 .dk-t { font-size: 12px; color: var(--leise); }
 .dk-w { font-size: 20px; font-weight: 600; margin-top: 2px; }
 .dk-w .klein { font-weight: 400; }
@@ -263,7 +269,7 @@ h2.zeile-h select { font-size: 12px; padding: 2px 6px; font-weight: 400; }
 .zeitwahl.mini button { padding: 2px 8px; font-size: 12px; font-weight: 400; }
 .art-marke { font-size: 11px; color: var(--leise); border: 1px solid var(--linie2); border-radius: 4px; padding: 0 5px; }
 @media (max-width: 1400px) { .dash-vier { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 1100px) { .dash-kopf { grid-template-columns: 230px 1fr; } .dash-kennzahlen { grid-column: 1 / -1; } }
+@media (max-width: 1450px) { .dash-rechts { display: contents; } .dash-kennzahlen { grid-column: 1 / -1; } }
 @media (max-width: 800px) {
   .dash-kopf { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 14px; }
   .dash-haupt, .dash-kennzahlen { width: 100%; text-align: left; }

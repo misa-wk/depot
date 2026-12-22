@@ -796,30 +796,32 @@
       verkaeufe: 'Summe aller Verkaufserlöse im Zeitraum, netto (nach Gebühren und Steuern).',
       steuern: TIPP.abgaben + '\nSteuern, die direkt bei Verkäufen oder Dividenden einbehalten wurden, stehen nicht hier – die stecken schon in den Netto-Beträgen.'
     };
-    const kenn =(t, w, k, tip) => `<div class="dk" ${tip ? `title="${esc(tip)}"` : ''}><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
+    const mitAbg = Math.abs(e.steuern) > 0.005;   // nur zeigen, wenn im Zeitraum etwas gebucht wurde
+    const kenn = (t, w, k, tip, kl) => `<div class="dk ${kl || ''}" ${tip ? `title="${esc(tip)}"` : ''}><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
     const zeile = (t, w, k, tip) => `<tr ${tip ? `title="${esc(tip)}"` : ''}><td>${t}</td><td class="z ${k || ''}">${w}</td></tr>`;
     const name = Z.depot ? depotName(Z.depot) : Z.profil.name;
     inhalt().innerHTML = `${zeitwahlHtml()}
       <div class="karte dash-kopf">
         <div class="dash-ring-box">${ringHtml(auf.teile, eur0(wert), auf.titel)}</div>
-        <div class="dash-haupt">
+        <div class="dash-rechts"><div class="dash-haupt">
           <div class="dash-name">${esc(name)} <span class="leise klein">· ${best.length} Wertpapiere · Stand ${datumDE(zr.bis)}</span></div>
           <div class="dk-t">Depotwert <span class="badge ${farbe(kz.ttwror || 0)}" title="${esc(TIPP.ttwror)}">${proz(kz.ttwror)}</span></div>
           <div class="dash-wert">${eur(wert)}</div>
           <table class="dash-mini"><tr><td>Wert am ${datumDE(R.plusTage(zr.von, -1))}</td><td class="z">${eur(e.wertVon)}</td></tr>
             <tr><td>Investiert im Zeitraum</td><td class="z">${eur(e.zufluss - e.abfluss, true)}</td></tr></table>
         </div>
-        <div class="dash-kennzahlen">
-          ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), DT.gewinn)}
-          ${kenn('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}
+        <div class="dash-kennzahlen" style="--dk-n:${mitAbg ? 5 : 4}">
           ${kenn('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}
+          ${kenn('Dividenden <span class="klein">netto</span>', eur(e.dividenden), '', DT.div)}
+          ${mitAbg ? kenn('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern) : ''}
+          ${kenn('Gewinn im Zeitraum', eur(e.gewinn, true), farbe(e.gewinn), DT.gewinn)}
           ${kenn('davon realisiert <span class="klein">nach Steuern</span>', eur(realisiert, true), farbe(realisiert), DT.real)}
+          ${kenn('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite, 'dk-neu')}
           ${kenn('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}
           ${kenn('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}
           ${kenn('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
-          ${kenn('Dividenden <span class="klein">netto</span>', eur(e.dividenden), '', DT.div)}
-          ${tag ? kenn('Heute', eur(tag.diff, true) + ` <span class="klein">${proz(tag.proz)}</span>`, farbe(tag.diff), DT.heute) : ''}
-        </div>
+          ${tag ? kenn('Heute', eur(tag.diff, true) + ` <span class="klein">${proz(tag.proz)}</span>`, farbe(tag.diff), DT.heute, 'dk-heute') : ''}
+        </div></div>
       </div>
       <div class="dash-zwei">
         <div><h2>Wertentwicklung${tw ? ' <span class="leise klein">heute</span>' : ''}</h2><div class="karte diagramm">${tw ? (tw.laedt ? '<p class="leise">Tagesverlauf wird geladen …</p>' : tagesDiagramm(tw.pp, tw.basis, { hinweis: tw.hinweis })) : diagramm(punkte, { art: 'ueb', kosten: dOpt.einstand, marken })}</div></div>
@@ -829,8 +831,8 @@
         <div><h2>Rendite</h2><div class="karte"><table class="dash-tab"><tbody>
           <tr><td class="leise klein">seit ${datumDE(zr.von)}</td><td class="z leise klein">in EUR</td></tr>
           ${zeile('Depotwert', eur(wert), '', DT.depotwert)}${zeile('Wert am Anfang', eur(e.wertVon), '', DT.anfang)}${zeile('Käufe', eur(e.zufluss), '', DT.kaeufe)}${zeile('Verkäufe', eur(e.abfluss), '', DT.verkaeufe)}
-          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}${zeile('davon realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}${zeile('Dividenden (netto)', eur(e.dividenden), '', DT.div)}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern)}
-          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('Höchstes eingesetztes Geld', eur(maxKapital), '', DT.kapital)}${zeile('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}
+          ${zeile('Kursgewinn', eur(e.kursGewinn, true), farbe(e.kursGewinn), DT.kurs)}${zeile('Dividenden (netto)', eur(e.dividenden), '', DT.div)}${zeile('Steuern/Gebühren', eur(e.steuern, true), farbe(e.steuern), DT.steuern)}
+          ${zeile('<b>Gewinn im Zeitraum</b>', '<b>' + eur(e.gewinn, true) + '</b>', farbe(e.gewinn), DT.gewinn)}${zeile('davon realisiert (nach Steuern)', eur(realisiert, true), farbe(realisiert), DT.real)}${zeile('Höchstes eingesetztes Geld', eur(maxKapital), '', DT.kapital)}${zeile('Rendite auf eingesetztes Geld', proz(renditeGeld), farbe(e.gewinn), DT.rendite)}
           ${zeile('IZF p. a.', paOk ? proz(kz.izf) : '–', paOk ? farbe(kz.izf || 0) : '', TIPP.izf + paTxt)}${zeile('TTWROR', proz(kz.ttwror), farbe(kz.ttwror || 0), TIPP.ttwror + '\nHier: insgesamt im Zeitraum, nicht pro Jahr.')}${zeile('TTWROR p. a.', paOk ? proz(kz.ttwrorPa) : '–', paOk ? farbe(kz.ttwrorPa || 0) : '', TIPP.ttwrorPa + paTxt)}
         </tbody></table></div></div>
         <div><h2 class="zeile-h">Allokation ${tx.length ? `<select id="dashKlasse">${tx.map((t, i) => `<option value="${i}" ${i === auf.nr ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}<a href="#klassen${auf.nr >= 0 ? '/' + auf.nr : ''}" class="mehr">Alle Analysen →</a></h2>
