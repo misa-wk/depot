@@ -692,6 +692,10 @@
       const geld = maxK > 0 ? s.gewinn / maxK : null;
       const zahl = (t, w, k, tip) => `<div class="dk" title="${esc(tip)}"><div class="dk-t">${t}</div><div class="dk-w ${k || ''}">${w}</div></div>`;
       const zeile = (t, w, k, tip) => `<tr title="${esc(tip)}"><td>${t}</td><td class="z ${k || ''}">${w}</td></tr>`;
+      // Top Mover der Gruppe: heutiger Bestand; gibt es keinen mehr, die im Zeitraum verkauften
+      const imZr = [...jeWp.values()].filter(w => passt(w.wp) && w.prozent != null), da = imZr.filter(w => w.wertBis > 0);
+      const mover = (da.length ? da : imZr).sort((a, b) => b.prozent - a.prozent);
+      const moverHtml = (l, k) => `<table class="dash-tab ${k}"><tbody>${l.map(w => `<tr class="klickbar" data-ziel="#wp/${w.wp}" title="${esc(wpName(w.wp) + (w.wertBis > 0 ? '\nHeutiger Wert: ' + eur(w.wertBis) : '\nNicht mehr im Bestand'))}"><td class="name">${esc(wpName(w.wp))}</td><td class="z ${farbe(w.gewinn)}">${eur(w.gewinn, true)}</td><td class="z"><span class="badge ${farbe(w.gewinn)}">${proz(w.prozent)}</span></td></tr>`).join('') || '<tr><td class="leise">Keine Daten im Zeitraum.</td></tr>'}</tbody></table>`;
       return `<div class="karte perf-spalte">
         <h2>${g.farbe ? `<i class="kl-punkt" style="background:${g.farbe}"></i>` : ''}${esc(g.name)}</h2>
         <div class="perf-zahlen">
@@ -713,6 +717,8 @@
         <div class="perf-summe" title="${esc(T.summe)}">${eur(s.wertBis)}</div>
         <div class="perf-titel">${diaArt === 'ttwror' ? 'Zeitgewichtete Rendite (TTWROR) – wie sich die Wertpapiere entwickelt haben' : 'Rendite auf eingesetztes Geld – wie sich dein Geld entwickelt hat'}</div>
         <div class="perf-dia">${diaArt === 'ttwror' ? renditeDiagramm(kz.reihe, 'TTWROR ' + g.name) : renditeDiagramm(geldReihe, 'Rendite auf eingesetztes Geld ' + g.name)}</div>
+        <div class="perf-titel perf-mover-kopf"><span title="Die Wertpapiere dieser Gruppe, die im gewählten Zeitraum am besten bzw. am schlechtesten gelaufen sind – Gewinn in Euro und in Prozent vom eingesetzten Kapital.\nSortiert nach Prozent, weitere durch Scrollen.">Top Mover</span><span class="zeitwahl mini"><button data-pmover="gewinner">Gewinner</button><button data-pmover="verlierer">Verlierer</button></span></div>
+        <div class="perf-mover">${moverHtml(mover, 'pm-g')}${moverHtml(mover.slice().reverse(), 'pm-v')}</div>
         <div class="perf-titel" title="Wie sich diese Gruppe in jedem Monat und Jahr entwickelt hat (zeitgewichtet, vor Steuern) – immer über die ganze Laufzeit.">Monatsrenditen in %</div>
         <div class="perf-hm">${heatmapHtml(monatsRenditen(df, g.wps))}</div>
       </div>`;
@@ -727,7 +733,11 @@
     const kl = $('#perfKlasse'); if (kl) kl.onchange = () => { localStorage.setItem('depot.perfKlasse', kl.value); performance(); };
     document.querySelectorAll('[data-perfdia]').forEach(b => b.onclick = () => { localStorage.setItem('depot.perfDia', b.dataset.perfdia); performance(); });
     const al = $('#perfAlle'); if (al) al.onchange = () => { localStorage.setItem('depot.perfAlle', al.checked ? '1' : ''); performance(); };
-    zeitwahlVerbinden(); diagrammVerbinden();
+    // Gewinner/Verlierer: beide Listen stehen schon da, umgeschaltet wird für alle Spalten gemeinsam
+    const moverZeigen = art => { $('.perf-raster').dataset.mover = art; document.querySelectorAll('[data-pmover]').forEach(b => b.classList.toggle('aktiv', b.dataset.pmover === art)); document.querySelectorAll('.perf-mover').forEach(l => { l.scrollTop = 0; }); };
+    moverZeigen(localStorage.getItem('depot.perfMover') === 'verlierer' ? 'verlierer' : 'gewinner');
+    document.querySelectorAll('[data-pmover]').forEach(b => b.onclick = () => { localStorage.setItem('depot.perfMover', b.dataset.pmover); moverZeigen(b.dataset.pmover); });
+    zeitwahlVerbinden(); tabellenVerbinden(); diagrammVerbinden();
   }
 
   // ---------- Übersicht (Dashboard) ----------

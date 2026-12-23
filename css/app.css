@@ -311,7 +311,14 @@ table.hm tbody tr:hover td { filter: brightness(1.2); }
 .perf-titel { color: var(--leise); font-size: 12px; margin-top: 8px; border-bottom: 1px solid var(--linie); padding-bottom: 3px; }
 .perf-summe { font-size: 22px; font-weight: 600; }
 .perf-dia svg { width: 100%; height: 150px; display: block; }
-.perf-hm { max-height: 330px; overflow: auto; }
+/* Top Mover je Gruppe: genau 5 Zeilen sichtbar, Rest scrollen */
+.perf-mover-kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.perf-mover { height: 140px; overflow-y: auto; }
+.perf-mover tr { height: 28px; }
+.perf-mover .dash-tab td { padding: 0 4px; font-size: 13px; white-space: nowrap; }
+.perf-mover .dash-tab td.name { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.perf-raster[data-mover="gewinner"] .pm-v, .perf-raster[data-mover="verlierer"] .pm-g { display: none; }
+.perf-hm { max-height: 205px; overflow: auto; }
 @media (max-width: 700px) { .perf-hm table.hm { min-width: 500px; } }
 
 /* Knopfleisten am PC: Gruppen als zusammenhängende Blöcke, Überschrift davor, Abstand und Trennlinie dazwischen */
