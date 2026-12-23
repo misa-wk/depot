@@ -89,6 +89,7 @@
   // Spalten-Einstellung je Tabelle: { reihe: [Spalten-IDs in Wunschreihenfolge], an: [eingeblendet], aus: [ausgeblendet] }
   const spaltenCfg = name => { try { return JSON.parse(localStorage.getItem('depot.spalten.' + name)) || {}; } catch { return {}; } };
   const spaltenCfgSetzen = (name, c) => c ? localStorage.setItem('depot.spalten.' + name, JSON.stringify(c)) : localStorage.removeItem('depot.spalten.' + name);
+  const istHandy = () => matchMedia('(max-width: 700px)').matches;   // wie .nurpc in app.css
   const SPALTEN = {};   // zuletzt gezeichnete Spalten je Tabelle (für das Zahnrad-Menü)
   /**
    * Spalte: { t: Titel, id?, w: Wert (zum Sortieren), a?: Anzeige-HTML, k?: CSS-Klasse, z?: rechtsbündig, pc?: nur am PC,
@@ -96,8 +97,9 @@
    * opt.fuss: Fußzeile, Einträge in der Reihenfolge der übergebenen Spalten.
    */
   function tabelle(name, spalten, zeilen, opt = {}) {
-    const alle = spalten.map((c, i) => ({ ...c, id: c.id || c.t || '_' + i, std: i, fw: opt.fuss ? opt.fuss[i] : undefined }));
     const cfg = spaltenCfg(name);
+    // PC-Spalten, die am Handy ausdrücklich eingeschaltet wurden (cfg.handy), gelten dort als normale Spalten
+    const alle = spalten.map((c, i) => { const id = c.id || c.t || '_' + i; return { ...c, id, pc: c.pc && !(cfg.handy || []).includes(id), std: i, fw: opt.fuss ? opt.fuss[i] : undefined }; });
     // Reihenfolge: gespeicherte Reihe, neue Spalten an ihrer Standardstelle; feste Spalten ans Ende
     let reihe = (cfg.reihe || []).map(id => alle.find(c => c.id === id && !c.fest)).filter(Boolean);
     for (const c of alle) if (!c.fest && !reihe.includes(c)) reihe.splice(Math.min(c.std, reihe.length), 0, c);
@@ -152,6 +154,7 @@
   function spaltenSichtbar(name, id, an) {
     const cfg = spaltenCfg(name);
     const ohne = l => (l || []).filter(x => x !== id);
+    if (istHandy()) cfg.handy = an ? ohne(cfg.handy).concat(id) : ohne(cfg.handy);
     spaltenCfgSetzen(name, { ...cfg, an: an ? ohne(cfg.an).concat(id) : ohne(cfg.an), aus: an ? ohne(cfg.aus) : ohne(cfg.aus).concat(id) });
   }
   /** Zahnrad-Menü einer Tabelle: Spalten an-/abhaken und mit ▲▼ verschieben */
@@ -160,7 +163,7 @@
       const l = SPALTEN[name] || [];
       m.innerHTML = `<div class="em-titel">Spalten</div>
         <div class="em-liste">${l.map((c, i) => `<div class="em-zeile" data-id="${esc(c.id)}">
-          <label ${c.tip ? `title="${esc(c.tip)}"` : ''}><input type="checkbox" ${c.an ? 'checked' : ''}> ${esc(c.t)}${c.pc ? ' <span class="leise klein">(PC)</span>' : ''}</label>
+          <label ${c.tip ? `title="${esc(c.tip)}"` : ''}><input type="checkbox" ${c.an && !(c.pc && istHandy()) ? 'checked' : ''}> ${esc(c.t)}${c.pc && !istHandy() ? ' <span class="leise klein">(PC)</span>' : ''}</label>
           <button type="button" data-hoch ${i ? '' : 'disabled'} title="nach links">▲</button><button type="button" data-runter ${i < l.length - 1 ? '' : 'disabled'} title="nach rechts">▼</button></div>`).join('')}</div>
         <div class="em-fuss"><span class="leise klein">Tipp: Spaltenköpfe lassen sich auch ziehen.</span><button type="button" data-std>Standard</button></div>
         ${document.querySelector(`[data-ansicht-neu="${name}"]`) ? `<div class="em-titel">Gespeicherte Ansichten</div><div class="em-liste">${ansichten(name).map((a, i) => `<div class="em-zeile"><span>${esc(a.name)}</span><button type="button" data-weg="${i}" title="Ansicht „${esc(a.name)}“ löschen">✕</button></div>`).join('') || '<div class="leise klein">Keine – Spalten einstellen und oben „＋ Speichern“ klicken.</div>'}</div>
@@ -200,7 +203,7 @@
   /** Ansicht anwenden: ihre Spalten in ihrer Reihenfolge vorn und eingeblendet, alle anderen ausgeblendet dahinter */
   function ansichtAnwenden(name, a) {
     const alle = (SPALTEN[name] || []).map(c => c.id), sp = a.spalten.filter(id => alle.includes(id));
-    spaltenCfgSetzen(name, { reihe: sp.concat(alle.filter(id => !sp.includes(id))), an: sp, aus: alle.filter(id => !sp.includes(id)) });
+    spaltenCfgSetzen(name, { handy: spaltenCfg(name).handy, reihe: sp.concat(alle.filter(id => !sp.includes(id))), an: sp, aus: alle.filter(id => !sp.includes(id)) });
     if (a.sort) Z.sort[name] = { ...a.sort };
   }
   /** Knopfleiste: Standard, gespeicherte Ansichten, „＋ Speichern“. Die passende Ansicht ist hervorgehoben. */
@@ -1307,7 +1310,35 @@
     for (const e of m.values()) { e.kursgewinn = e.erloes - e.kosten; e.gesamt = e.kursgewinn + e.dividenden + e.abgaben; e.jahre = e.stueck ? e.tage / e.stueck / 365.25 : 0; }
     return m;
   }
+  /**
+   * Zu welchem Depot gehört eine Buchung? Dividenden aus Portfolio Performance haben nur ein Konto, kein Depot.
+   * Dann der Reihe nach: Dateiname der Bank-PDF, Stückzahl passt genau zu einem Depot, nur ein Depot hatte das Wertpapier.
+   * Ergebnis: Funktion b => Depot-ID oder '' (nicht eindeutig).
+   */
+  function depotFinder() {
+    const jeWp = new Map();
+    for (const x of Z.daten.buchungen) if (x.wp && x.stueck && x.depot && x.art !== 'dividende') { if (!jeWp.has(x.wp)) jeWp.set(x.wp, []); jeWp.get(x.wp).push(x); }
+    const einzig = re => { const l = Z.daten.depots.filter(d => re.test(d.name)); return l.length === 1 ? l[0].id : ''; };
+    const consors = einzig(/consors/i), tr = einzig(/trade\s*republic/i);
+    const bestand = (wp, bis) => { const m = new Map(), plus = (d, n) => m.set(d, (m.get(d) || 0) + n);
+      for (const x of jeWp.get(wp) || []) { if (x.datum > bis) continue;
+        if (x.art === 'kauf' || x.art === 'einlieferung') plus(x.depot, x.stueck);
+        else if (x.art === 'verkauf' || x.art === 'auslieferung') plus(x.depot, -x.stueck);
+        else if (x.art === 'umbuchung' && x.gegendepot) { plus(x.depot, -x.stueck); plus(x.gegendepot, x.stueck); } }
+      return [...m].filter(([, n]) => n > 1e-6); };
+    return b => {
+      if (b.depot) return b.depot;
+      if (!b.wp || b.art !== 'dividende') return '';
+      const q = b.quelle || '';
+      if (consors && /(DIVIDENDEN|ERTRAGS)GUTSCHRIFT_\d+_wkn/i.test(q)) return consors;
+      if (tr && /(^|\s)pb\d{12,}\.pdf$/i.test(q)) return tr;
+      const l = bestand(b.wp, b.datum);
+      if (b.stueck) { const g = l.filter(([, n]) => Math.abs(n - b.stueck) < 1e-4); if (g.length === 1) return g[0][0]; if (l.length > 1) return ''; }
+      return l.length === 1 ? l[0][0] : '';
+    };
+  }
   function buchungenTabelle(name, liste, mitWp, fuellen, loeschbar, mitErgebnis) {
+    const depotVon = depotFinder();
     const vk = mitErgebnis ? verkaufsErgebnisse() : null, e = r => vk && vk.get(r.id);
     const gz = (f, prozent) => r => { const x = e(r); if (!x) return ''; const v = f(x); return v == null ? '' : prozent ? proz(v) : eur(v, true); };
     const ergebnis = vk ? [
@@ -1330,7 +1361,7 @@
       { t: 'Gebühren', tip: 'Gebühren der Bank für diese Buchung (sind im Betrag schon enthalten).', z: 1, pc: 1, w: r => r.gebuehren, a: r => r.gebuehren ? eur(r.gebuehren) : '' },
       { t: 'Steuern', tip: 'Einbehaltene Steuern für diese Buchung (sind im Betrag schon berücksichtigt).', z: 1, pc: 1, w: r => r.steuern, a: r => r.steuern ? eur(r.steuern) : '' },
       ...ergebnis,
-      { t: 'Depot / Konto', tip: 'Depot bzw. Konto, in dem gebucht wurde.', pc: 1, w: r => r.depot ? depotName(r.depot) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
+      { t: 'Depot / Konto', tip: 'Depot bzw. Konto, in dem gebucht wurde.', w: r => depotVon(r) ? depotName(depotVon(r)) : ((Z.daten.konten.find(k => k.id === r.konto) || {}).name || '') },
       { t: 'Notiz', tip: 'Eigene Notiz bzw. Herkunft der Buchung (z. B. Auftragsnummer oder PDF-Datei).', pc: 1, w: r => r.notiz || r.quelle || '', k: () => 'name leise' },
       ...(loeschbar ? [{ t: '', id: '_aktion', fest: 1, w: () => '', k: () => 'aktionen', a: r => `<button class="weg" data-bbearb="${esc(r.id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten">✎</button><button class="weg rot" data-bweg="${esc(r.id)}" title="Buchung löschen" aria-label="Buchung löschen">✕</button>` }] : [])
     ], liste, { sort: { i: 0, auf: false }, fuellen });
@@ -1482,8 +1513,8 @@
   }
   function buchungen() {
     const zr = zeitraum();
-    const art = buchungen.art || '';
-    const liste = Z.daten.buchungen.filter(b => b.datum >= zr.von && b.datum <= zr.bis && (!art || b.art === art) && (!Z.depot || b.depot === Z.depot || b.gegendepot === Z.depot || (!b.depot && b.wp)));
+    const art = buchungen.art || '', depotVon = depotFinder();
+    const liste = Z.daten.buchungen.filter(b => b.datum >= zr.von && b.datum <= zr.bis && (!art || b.art === art) && (!Z.depot || b.depot === Z.depot || b.gegendepot === Z.depot || (!b.depot && b.wp && [Z.depot, ''].includes(depotVon(b)))));
     const arten = [...new Set(Z.daten.buchungen.map(b => b.art))];
     inhalt().innerHTML = `<h1>Buchungen</h1>${zeitwahlHtml()}
       <div class="zeile"><select id="artWahl"><option value="">Alle Arten</option>${arten.map(a => `<option value="${a}" ${a === art ? 'selected' : ''}>${ARTNAME[a] || a}</option>`).join('')}</select><span class="leise klein">${liste.length} Buchungen</span>
@@ -1518,17 +1549,22 @@
    *  sicher: gleiche Vorgangsnummer, oder gleiches Wertpapier/Art mit gleicher Stückzahl (Datum bis 4 Tage, bei krummer Stückzahl
    *          bis 60 Tage – in Portfolio Performance sind manche Sparplankäufe mit anderem Datum gebucht), Dividende mit gleichem Betrag.
    *  unsicher („evtl.“): gleiches Wertpapier/Art in der Nähe, aber andere Stückzahl bzw. anderer Betrag – wird nicht angehakt.
+   *  Buchungen, die zu einem anderen Depot gehören, zählen nicht (auch nicht am selben Tag).
    */
   function dublette(p, wp, depot, schon) {
     const alle = Z.daten.buchungen.concat(schon);
     const tage = b => Math.abs(Date.parse(b.datum) - Date.parse(p.datum)) / 864e5;
-    const passt = b => wp && b.wp === wp.id && ARTGRUPPE(b.art) === ARTGRUPPE(p.art) && (!depot || !b.depot || b.depot === depot || p.art === 'dividende');
+    const passt = b => wp && b.wp === wp.id && ARTGRUPPE(b.art) === ARTGRUPPE(p.art) && (!depot || !b.depot || b.depot === depot);
     let b = p.referenz && p.referenz.length >= 6 && alle.find(b => ((b.notiz || '') + ' ' + (b.quelle || '')).includes(p.referenz));
     if (b) return { b, sicher: true };
     if (p.art === 'dividende') {
-      b = alle.find(b => passt(b) && tage(b) <= 10 && Math.abs(b.betrag - p.betrag) < 0.05);
+      // Dasselbe Wertpapier kann in zwei Depots liegen: Dividende eines anderen Depots ist keine Dublette
+      const depotVon = depotFinder();
+      const nah = alle.filter(b => { if (!passt(b) || tage(b) > 10) return false; const d = depotVon(b); return !depot || !d || d === depot; });
+      b = nah.find(b => Math.abs(b.betrag - p.betrag) < 0.05);
       if (b) return { b, sicher: true };
-      b = alle.find(b => passt(b) && tage(b) <= 10);
+      // Depot nicht bekannt, aber andere Stückzahl und anderer Betrag: gehört zu einem anderen Depot, also neu
+      b = nah.find(b => depotVon(b) || !b.stueck || !p.stueck || Math.abs(b.stueck - p.stueck) < 1e-4);
       return b ? { b, sicher: false } : null;
     }
     const gleicheStueck = b => Math.abs((b.stueck || 0) - p.stueck) <= 1e-5 * Math.max(1, p.stueck);
@@ -1565,7 +1601,7 @@
   // ---------- Belege: Bank-PDFs umbenennen und im OneDrive ablegen ----------
   const belegeMoeglich = () => !!(Z.profil && Z.profil.quelle === 'onedrive');
   const dateiSicher = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-  /** „Kauf 2026-12-18 TESLA.pdf“ in „<Bestand>/Belege/<Depot>/Orderabrechnungen“ bzw. „…/Erträge“ */
+  /** „2026-12-18 - Kauf - TESLA.pdf“ in „<Bestand>/Belege/<Depot>/Orderabrechnungen“ bzw. „…/Erträge“ */
   function belegZiel(r, zs) {
     const z = zs[0], p = z.p;
     const dep = z.depot.startsWith('neu:') ? z.depot.slice(4) : (Z.daten.depots.find(d => d.id === z.depot) || {}).name || r.bank || 'Depot';
@@ -1573,7 +1609,7 @@
     const weitere = zs.length > 1 ? ` (+${zs.length - 1})` : '';
     const art = (ARTNAME[p.art] || p.art).replace(/^./, c => c.toUpperCase());
     const ordner = p.art === 'dividende' ? 'Erträge' : 'Orderabrechnungen';
-    return { pfad: `${Z.profil.ordner}/Belege/${dateiSicher(dep)}/${ordner}`, datei: `${dateiSicher(`${art} ${p.datum} ${name}${weitere}`)}.pdf`, anzeige: `Belege\\${dateiSicher(dep)}\\${ordner}` };
+    return { pfad: `${Z.profil.ordner}/Belege/${dateiSicher(dep)}/${ordner}`, datei: `${dateiSicher(`${p.datum} - ${art} - ${name}${weitere}`)}.pdf`, anzeige: `Belege\\${dateiSicher(dep)}\\${ordner}` };
   }
   /** Erledigte PDFs (jede Buchung übernommen oder sicher schon vorhanden) ablegen und ggf. aus Downloads löschen */
   async function belegeAblegen(i) {
@@ -1665,7 +1701,7 @@
     inhalt().innerHTML = `<h1>PDF-Import</h1>
       <p class="leise">${erg.length} Datei${erg.length === 1 ? '' : 'en'} gelesen${banken.length ? ' (' + banken.map(esc).join(', ') + ')' : ''} · ${zeilen.length} Buchungen erkannt · ${zeilen.filter(z => z.dublette && z.dublette.sicher).length} davon schon vorhanden${zeilen.some(z => z.dublette && !z.dublette.sicher) ? ', ' + zeilen.filter(z => z.dublette && !z.dublette.sicher).length + ' evtl. vorhanden (bitte prüfen)' : ''}.
         Angehakte Buchungen kommen in den Bestand „${esc(Z.profil.name)}“.${fremd.length ? ` ${fremd.length} andere PDFs im Ordner (keine Bankabrechnung) bleiben unberührt.` : ''}</p>
-      ${belegeMoeglich() && zeilen.length ? `<label class="klein" style="display:block;margin:4px 0 10px" title="Jede PDF, deren Buchungen übernommen oder schon vorhanden sind, wird umbenannt (z. B. „Kauf 2026-12-18 TESLA.pdf“) und im OneDrive unter Apps\\Depot\\${esc(Z.profil.ordner)}\\Belege\\<Depot>\\Orderabrechnungen bzw. \\Erträge gespeichert.">
+      ${belegeMoeglich() && zeilen.length ? `<label class="klein" style="display:block;margin:4px 0 10px" title="Jede PDF, deren Buchungen übernommen oder schon vorhanden sind, wird umbenannt (z. B. „2026-12-18 - Kauf - TESLA.pdf“) und im OneDrive unter Apps\\Depot\\${esc(Z.profil.ordner)}\\Belege\\<Depot>\\Orderabrechnungen bzw. \\Erträge gespeichert.">
         <input type="checkbox" id="impAblegen" ${imp.ablegen ? 'checked' : ''}> PDFs umbenennen und im OneDrive ablegen (Apps\\Depot\\…\\Belege)${imp.downloads ? ' und danach aus dem Download-Ordner löschen' : ''}</label>` : ''}
       ${ohne.length ? `<div class="warnung"><b>Nicht übernommen:</b><br>${ohne.map(r => esc(r.datei) + ' – ' + esc(r.fehler)).join('<br>')}</div>` : ''}
       ${zeilen.length ? `<div class="imp-knoepfe">
