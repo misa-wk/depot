@@ -41,6 +41,8 @@
 
   // ---------- Zeitraum ----------
   const ZEITEN = [['1t', '1 T'], ['lw', 'Lfd. Woche'], ['vw', 'Letzte Woche'], ['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
+  /** Handelstag für „1 T“ und „Heute“: der Tag selbst, am Wochenende der Freitag */
+  function handelstag(tag) { const w = (new Date(tag + 'T00:00:00Z').getUTCDay() + 6) % 7; return w >= 5 ? R.plusTage(tag, 4 - w) : tag; }
   function zeitraum() {
     let bis = Z.zeit.art === 'eigen' && Z.zeit.bis ? Z.zeit.bis : Z.stichtag;
     const erst = Z.daten.buchungen.length ? Z.daten.buchungen[0].datum : bis;
@@ -49,7 +51,7 @@
     let von;
     switch (Z.zeit.art) {
       // 1 Tag: Veränderung zum vorigen Handelstag (am Wochenende: der Freitag)
-      case '1t': von = wochentag(bis) >= 5 ? R.plusTage(bis, 4 - wochentag(bis)) : bis; break;
+      case '1t': von = handelstag(bis); break;
       case 'lw': von = R.plusTage(bis, -wochentag(bis)); break;
       case 'vw': von = R.plusTage(bis, -wochentag(bis) - 7); bis = R.plusTage(von, 6); break;
       case '1m': von = minus(1); break;
@@ -267,7 +269,26 @@
   // ---------- Fadenkreuz: senkrechte Linie mit den Werten an der Mausposition ----------
   // d: { B, H, L, Rr, O, U, t0, t1, zeit: 'datum'|'uhr', yv(v), serien: [{name, farbe, fmt, pp: [[t, v]]}], zusatz(werte), marken: [{t, farbe, text}] }
   const FK = new Map(); let fkNr = 0, fkAktiv = null;
+  /** Seitenrand im Diagramm (Einheiten von 1000): am Handy breiter, damit die Beträge/Prozente ganz zu sehen sind */
+  const rand = (normal, px) => istHandy() ? Math.max(normal, Math.ceil(px / Math.max(200, innerWidth - 60) * 1000)) : normal;
+  /** Untere Beschriftung ausdünnen, bis sich nichts mehr überdeckt (Uhrzeiten in glatten Schritten: alle 2, 3, 4, 6 … Stunden) */
+  let fkPlan = 0;
+  function achsenOrdnen() {
+    fkPlan = 0;
+    document.querySelectorAll('.fk').forEach(el => {
+      const l = [...el.querySelectorAll('.fk-t.m')]; if (l.length < 2 || !el.clientWidth) return;
+      l.forEach(s => { s.hidden = false; });
+      const uhr = (FK.get(el.dataset.fk) || {}).zeit === 'uhr', m = l.map(s => { const r = s.getBoundingClientRect(); return [r.left, r.right]; });
+      for (const n of uhr ? [1, 2, 3, 4, 6, 12, 24] : l.map((_, i) => i + 1)) {
+        const an = l.map((s, i) => (uhr ? (s.textContent.includes('.') ? 0 : parseInt(s.textContent, 10)) : i) % n === 0), z = m.filter((_, i) => an[i]);
+        if (z.every((r, i) => !i || r[0] - z[i - 1][1] >= 8)) { l.forEach((s, i) => { s.hidden = !an[i]; }); break; }
+      }
+    });
+  }
+  const achsenPlanen = () => { if (!fkPlan) fkPlan = requestAnimationFrame(achsenOrdnen); };
+  addEventListener('resize', achsenPlanen);
   function fkHtml(svg, d) {
+    achsenPlanen();
     const id = 'fk' + (++fkNr); FK.set(id, d); if (FK.size > 40) FK.delete(FK.keys().next().value);
     // Achsenbeschriftung als normale Schrift darüber: das SVG wird in die Breite gezogen und würde sie sonst verzerren
     const beschr = [];
@@ -323,7 +344,7 @@
   function diagramm(punkte, opt = {}) {
     if (punkte.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
     const wae = opt.waehrung || '€', kurs = !!opt.kurs, linien = opt.linien || [], marken = opt.marken || [];
-    const B = 1000, H = 260, L = 64, U = 24, O = 10;
+    const B = 1000, H = 260, L = rand(64, 48), U = 24, O = 10;
     const e0 = R.epoch(punkte[0].datum), e1 = Math.max(R.epoch(punkte[punkte.length - 1].datum), e0 + 1);
     const werte = punkte.map(p => p.wert).concat(!kurs && opt.kosten ? punkte.map(p => p.kosten) : [], ...linien.map(l => l.punkte.map(p => p.wert).filter(v => v != null)));
     const hoch = Math.max(...werte), tief = kurs ? Math.min(...werte) : 0;
@@ -419,7 +440,7 @@
     ergebnis: 'Absolute Performance: was dir das Wertpapier seit dem ersten Kauf unterm Strich gebracht hat – heutiger Kursgewinn, Gewinne/Verluste aus Verkäufen, alle Dividenden, abzüglich aller Steuern und Gebühren.\nDas ist das Geld, das wirklich bei dir angekommen bzw. noch im Depot ist.',
     ergebnisProz: 'Absolute Performance in Prozent von allem, was du jemals für dieses Wertpapier ausgegeben hast (Summe aller Käufe).',
     kurs: 'Letzter bekannter Kurs in Euro.',
-    tag: 'Kursveränderung seit dem letzten Handelstag.',
+    tag: 'Kursveränderung am laufenden Handelstag gegenüber dem Schlusskurs davor.\nLeer, wenn die Börse an dem Tag geschlossen ist oder noch kein neuer Kurs da ist.',
     kaufwert: 'Kaufwert: was du für die Stücke, die du heute noch hast, insgesamt bezahlt hast – inklusive Kaufgebühren.\nBereits verkaufte Stücke zählen nicht mit.',
     wert: 'Was deine Stücke heute wert sind.',
     gewinnEur: 'Kursgewinn in Euro: um so viel ist der heutige Wert höher als der Kaufwert.\nDividenden sind hier nicht enthalten.',
@@ -487,7 +508,7 @@
   /** Performance in % über die Zeit: Fläche grün über, rot unter null */
   function renditeDiagramm(reihe, titel = 'Zeitgewichtete Rendite (TTWROR)') {
     if (reihe.length < 2) return '<p class="leise">Zu wenige Daten für ein Diagramm.</p>';
-    const B = 1000, H = 260, L = 8, Rr = 56, U = 24, O = 10;
+    const B = 1000, H = 260, L = 8, Rr = rand(56, 44), U = 24, O = 10;
     const e0 = R.epoch(reihe[0].datum), e1 = Math.max(R.epoch(reihe[reihe.length - 1].datum), e0 + 1);
     const v = reihe.map(p => p.wert), hoch = Math.max(0, ...v), tief = Math.min(0, ...v), pad = (hoch - tief) * 0.08 || 0.01;
     const min = tief - pad, max = hoch + pad;
@@ -514,7 +535,7 @@
   /** Diagramm über einen Tag (x = Uhrzeit). pp: [{z: ms, wert}], basis: Schlussstand Vortag; opt.prozent: Werte sind Veränderung in % */
   function tagesDiagramm(pp, basis, opt = {}) {
     if (pp.length < 2) return '<p class="leise">Noch keine Kurse vom heutigen Handelstag.</p>';
-    const B = 1000, H = 260, L = opt.prozent ? 8 : 64, Rr = opt.prozent ? 56 : 8, U = 24, O = 10;
+    const B = 1000, H = 260, L = opt.prozent ? 8 : rand(64, 62), Rr = opt.prozent ? rand(56, 50) : 8, U = 24, O = 10;
     const z0 = pp[0].z, z1 = Math.max(pp[pp.length - 1].z, z0 + 60000);
     const v = pp.map(p => p.wert).concat(basis), hoch = Math.max(...v), tief = Math.min(...v), pad = (hoch - tief) * 0.1 || Math.abs(hoch) * 0.002 || 0.001;
     const min = tief - pad, max = hoch + pad;
@@ -526,7 +547,7 @@
     for (let k = 0; k <= 4; k++) { const w = min + (max - min) * k / 4; gitter.push(`<line x1="${L}" x2="${B - Rr}" y1="${y(w)}" y2="${y(w)}" stroke="#2e2e2e"/><text x="${opt.prozent ? B - Rr + 6 : L - 6}" y="${y(w) + 4}" fill="#8a8a8a" font-size="11" ${opt.prozent ? '' : 'text-anchor="end"'}>${fmt(w)}</text>`); }
     const uhr = z => new Date(z).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
     const achse = [];
-    for (let s = Math.ceil(z0 / 3600000) * 3600000; s <= z1; s += 3600000) achse.push(`<line x1="${x(s)}" x2="${x(s)}" y1="${O}" y2="${H - U}" stroke="#262626"/><text x="${x(s)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${uhr(s)}</text>`);
+    for (let s = Math.ceil(z0 / 3600000) * 3600000; s <= z1; s += 3600000) achse.push(`<line x1="${x(s)}" x2="${x(s)}" y1="${O}" y2="${H - U}" stroke="#262626"/><text x="${x(s)}" y="${H - 6}" fill="#8a8a8a" font-size="11" text-anchor="middle">${z1 - z0 > 26 * 3600000 && !new Date(s).getHours() ? new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : uhr(s)}</text>`);
     const yb = y(basis), id = 'td' + Math.random().toString(36).slice(2, 7), letzt = pp[pp.length - 1].wert;
     const flaechen = opt.prozent
       ? `<defs><clipPath id="${id}o"><rect x="0" y="0" width="${B}" height="${yb}"/></clipPath><clipPath id="${id}u"><rect x="0" y="${yb}" width="${B}" height="${H - yb}"/></clipPath></defs>
@@ -544,8 +565,8 @@
         ${opt.hinweis ? `<span class="leise">${opt.hinweis}</span>` : ''}</div>`;
   }
   /** Depotwert im Tagesverlauf: lädt die 5-Minuten-Kurse (5 Min. zwischengespeichert) und zeichnet die Übersicht danach neu */
-  function tagesWerte(lose) {
-    const h = heute() || {}, stk = new Map();
+  function tagesWerte(lose, einzeln = false) {
+    const h = (einzeln ? heuteAlle() : heute()) || {}, stk = new Map();
     lose.forEach(p => stk.set(p.wp, (stk.get(p.wp) || 0) + p.stueck));
     const ids = [...stk.keys()], schluessel = ids.sort().join(',') + '|' + ((Z.daten.kurseNeu || {}).stand || '');
     const kursJetzt = id => h[id] ? h[id].kurs : ((R.kursAm(Z.daten, id, Z.stichtag) || {}).kurs || 0);
@@ -560,7 +581,13 @@
       }
       if (!c || c.schluessel !== schluessel) return { laedt: true, basis };
     }
-    const d = c.d;
+    let d = c.d;
+    if (d && !einzeln) {   // nur Kurse vom laufenden Handelstag; ruhende Börsen bleiben beim letzten Schlusskurs
+      const ab = new Date(handelstag(Z.stichtag) + 'T00:00:00').getTime(), nur = {};
+      for (const id in d) { if (!h[id]) continue; const i = d[id].z.findIndex(z => z >= ab); if (i >= 0) nur[id] = { z: d[id].z.slice(i), k: d[id].k.slice(i), vortag: h[id].vortag }; }
+      if (Object.keys(d).length && !Object.keys(nur).length) return { basis, pp: [] };
+      d = nur;
+    }
     if (!d || !Object.keys(d).length) {
       // Kursdienst ohne Tagesverlauf: Linie vom Schlussstand des Vortags zum aktuellen Stand
       const zt = Object.values(h).reduce((m, x) => x.zeit > m ? x.zeit : m, '') || new Date().toISOString();
@@ -767,7 +794,7 @@
     const marken = buchungsMarken(Z.daten.buchungen.filter(b => b.wp && b.datum >= zr.von && b.datum <= zr.bis && (!df || !b.depot || df.includes(b.depot))), dOpt, true);
     // Tagesveränderung
     const h = heute(); let tag = null;
-    if (h) { let diff = 0, basis = 0; lose.forEach(p => { const x = h[p.wp]; if (x) { diff += p.stueck * (x.kurs - x.vortag); basis += p.stueck * x.vortag; } }); tag = { diff, proz: basis ? diff / basis : null }; }
+    if (h) { const t = R.zeitraum(Z.daten, handelstag(Z.stichtag), Z.stichtag, df); tag = { diff: t.gewinn, proz: t.wertVon ? t.gewinn / t.wertVon : null }; }   // dieselbe Rechnung wie „1 T“
     // Aufteilung (Ring + Allokation)
     const klNr = localStorage.getItem('depot.dashKlasse'), auf = aufteilung(best, klNr == null ? null : +klNr), tx = Z.daten.klassifizierungen || [];
     const summe = auf.teile.reduce((s, x) => s + x.wert, 0) || 1;
@@ -802,7 +829,7 @@
       kurs: 'Kursgewinn: Wertänderung der Wertpapiere im Zeitraum, Käufe und Verkäufe herausgerechnet. Gewinne/Verluste aus Verkäufen sind enthalten (Verkaufserlös netto, also nach Steuern). Ohne Dividenden.',
       div: 'Im Zeitraum erhaltene Ausschüttungen – netto, also nach Abzug der Steuern (so wie sie gutgeschrieben wurden).',
       real: 'Davon realisiert: Gewinne/Verluste aus Verkäufen im Zeitraum. Der Betrag steckt schon im Kursgewinn und im Gewinn im Zeitraum – nicht noch einmal dazurechnen.\nEr zählt ab dem Kauf, der Gewinn im Zeitraum erst ab Beginn des Zeitraums. Deshalb kann er auch höher sein als der Gewinn im Zeitraum.\n\nBerechnung: Verkaufserlös minus Kaufwert der verkauften Stücke.\nNach Steuern und Gebühren: Der Erlös ist der Betrag, der gutgeschrieben wurde (nach Abzug von Gebühren und einbehaltener Steuer); der Kaufwert enthält die Kaufgebühren.',
-      heute: 'Veränderung seit dem letzten Handelstag.',
+      heute: 'Veränderung am ' + datumDE(handelstag(Z.stichtag)) + ' gegenüber dem Schlussstand davor – dieselbe Zahl wie beim Zeitraum „1 T“.\nWertpapiere, deren Börse an dem Tag geschlossen ist, zählen mit 0.',
       depotwert: 'Was alle Wertpapiere am Ende des Zeitraums wert sind.',
       anfang: 'Was die Wertpapiere am Tag vor Beginn des Zeitraums wert waren.',
       kaeufe: 'Summe aller Käufe im Zeitraum, inklusive Kaufgebühren.',
@@ -1077,8 +1104,8 @@
 
   /** Zeitraum „1 T“ beim einzelnen Wertpapier: Kurs über den Tag. Wird nach dem Laden allein neu gezeichnet, damit Eingaben auf der Seite bleiben */
   function wpTagHtml(id) {
-    if (!(heute() || {})[id]) return '<p class="leise">Für dieses Wertpapier gibt es keinen aktuellen Tageskurs. Wähle oben einen längeren Zeitraum.</p>';
-    const tw = tagesWerte([{ wp: id, stueck: 1 }]);
+    if (!(heuteAlle() || {})[id]) return '<p class="leise">Für dieses Wertpapier gibt es keinen aktuellen Tageskurs. Wähle oben einen längeren Zeitraum.</p>';
+    const tw = tagesWerte([{ wp: id, stueck: 1 }], true);
     if (tw.laedt) return `<p class="leise">${Kurse.eingerichtet() ? 'Tagesverlauf wird geladen …' : 'Der Tagesverlauf braucht den Kursdienst (Einstellungen → Kursdienst).'}</p>`;
     const tag = tw.pp.length ? new Date(tw.pp[tw.pp.length - 1].z) : null;
     return (tag && tag.toDateString() !== new Date().toDateString() ? `<p class="leise klein" style="margin-top:0">Letzter Handelstag: ${tag.toLocaleDateString('de-DE')}</p>` : '') + tagesDiagramm(tw.pp, tw.basis, { kurs: true, hinweis: tw.hinweis });
@@ -2242,11 +2269,24 @@
     } finally { kurseLaufen = false; $('#kursKnopf').classList.remove('laeuft'); kursZeitZeigen(); }
   }
   $('#kursKnopf').onclick = () => kurseAktualisieren(false);
-  /** Tagesveränderung je Wertpapier aus dem letzten Abruf: { wp: { kurs, vortag } } */
+  /**
+   * Tagesveränderung je Wertpapier: { wp: { kurs, vortag } } – nur mit Kurs vom laufenden Handelstag und gegen denselben Schlusskurs
+   *  wie „1 T“, damit beide gleich sind (an Feiertagen und am Wochenende ruhen einzelne Börsen, Gold oder Krypto laufen weiter).
+   */
   function heute() {
+    const a = Z.daten.kurseNeu && Z.daten.kurseNeu.aktuell; if (!a || !Object.keys(a).length) return null;
+    const von = handelstag(Z.stichtag), r = {};
+    for (const wp in a) {
+      const k = Z.daten.kurse[wp]; if (!k || !k.d.length || k.d[k.d.length - 1] < R.epoch(von)) continue;
+      const v = R.kursAm(Z.daten, wp, R.plusTage(von, -1)), j = R.kursAm(Z.daten, wp, Z.stichtag);
+      if (v && v.kurs && j) r[wp] = { ...a[wp], kurs: j.kurs, vortag: v.kurs };
+    }
+    return r;
+  }
+  /** Wie heute(), aber je Wertpapier sein eigener letzter Handelstag (Einzelansicht) */
+  function heuteAlle() {
     const a = Z.daten.kurseNeu && Z.daten.kurseNeu.aktuell;
     if (!a) return null;
-    // je Wertpapier die Veränderung seines letzten Handelstags (deutsche Börsen öffnen erst um 9 Uhr, Krypto immer)
     const r = {};
     for (const wp in a) if (a[wp].vortag && a[wp].zeit && Date.now() - Date.parse(a[wp].zeit) < 5 * 86400000) r[wp] = a[wp];
     return Object.keys(r).length ? r : null;

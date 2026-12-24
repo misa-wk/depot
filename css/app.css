@@ -390,6 +390,7 @@ ol.anleitung li { margin-bottom: 4px; }
 /* Achsenbeschriftung der Diagramme (HTML statt SVG-Text, damit sie nicht verzerrt) */
 .fk svg line { vector-effect: non-scaling-stroke; }
 .fk-t { position: absolute; font-size: 11px; line-height: 1; color: #8a8a8a; white-space: nowrap; pointer-events: none; transform: translateY(-85%); font-variant-numeric: tabular-nums; }
+.fk-t[hidden] { display: none; }
 .fk-t.e { transform: translate(-100%, -85%); }
 .fk-t.m { transform: translate(-50%, -85%); }
 /* Performance: auf breiten Bildschirmen alle Gruppen in einer Reihe (bis 6, sonst gleichmäßig verteilt) */
