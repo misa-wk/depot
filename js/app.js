@@ -40,7 +40,7 @@
   }
 
   // ---------- Zeitraum ----------
-  const ZEITEN = [['1t', '1 T'], ['lw', 'Lfd. Woche'], ['vw', 'Letzte Woche'], ['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
+  const ZEITEN = [['1t', '1 T'], ['lw', 'Lfd. Woche'], ['vw', 'Letzte Woche'], ['1m', '1 M'], ['6m', '6 M'], ['lj', 'Lfd. Jahr'], ['vj', 'Letztes Jahr'], ['1j', '1 J'], ['3j', '3 J'], ['5j', '5 J'], ['10j', '10 J'], ['alles', 'Gesamt'], ['eigen', 'Eigener …']];
   /** Handelstag für „1 T“ und „Heute“: der Tag selbst, am Wochenende der Freitag */
   function handelstag(tag) { const w = (new Date(tag + 'T00:00:00Z').getUTCDay() + 6) % 7; return w >= 5 ? R.plusTage(tag, 4 - w) : tag; }
   function zeitraum() {
@@ -57,6 +57,7 @@
       case '1m': von = minus(1); break;
       case '6m': von = minus(6); break;
       case 'lj': von = bis.slice(0, 4) + '-01-01'; break;
+      case 'vj': { const j = +bis.slice(0, 4) - 1; von = j + '-01-01'; bis = j + '-12-31'; break; }   // voriges Kalenderjahr
       case '1j': von = minus(12); break;
       case '3j': von = minus(36); break;
       case '5j': von = minus(60); break;
@@ -65,6 +66,7 @@
       default: von = erst;
     }
     if (von < erst) von = erst;
+    if (von > bis && Z.zeit.art !== 'eigen') von = bis;   // Depot begann erst nach dem Zeitraum
     return { von, bis };
   }
   // Depot-Auswahl als eigene Gruppe (eigene Überschrift, am PC durch einen Strich vom Zeitraum getrennt)
@@ -1007,11 +1009,14 @@
     const vorher = R.plusTage(zr.von, -1);
     const ertr = R.durchrechnen(Z.daten, zr.bis).ertraege.filter(x => x.datum >= zr.von && x.datum <= zr.bis && x.posten);
     return lose.map(p => {
+      if (p.datum > zr.bis) return { ...p, zrGewinn: null, zrProzent: null };   // erst nach dem Zeitraum gekauft
       const div = ertr.filter(x => x.posten === p.id && x.depot === p.depot).reduce((s, x) => s + x.betrag, 0);
       let anfang;
       if (p.datum >= zr.von) anfang = p.kosten;
       else { const k = R.kursAm(Z.daten, p.wp, vorher); anfang = p.stueck * (k ? k.kurs : p.einstand); }
-      const g = p.wert - anfang + div;
+      // endet der Zeitraum vor heute (z. B. „Letztes Jahr“), zählt der Kurs von damals
+      const kb = zr.bis < Z.stichtag ? R.kursAm(Z.daten, p.wp, zr.bis) : null;
+      const g = (zr.bis < Z.stichtag ? p.stueck * (kb ? kb.kurs : p.einstand) : p.wert) - anfang + div;
       return { ...p, zrGewinn: g, zrProzent: anfang > 0 ? g / anfang : null };
     });
   }
@@ -1033,7 +1038,8 @@
         if (t.datum >= zr.von) anfang = t.kosten;
         else { const k = R.kursAm(Z.daten, t.wp, vorher); anfang = t.stueck * (k ? k.kurs : t.kosten / t.stueck); }
         const div = ertr.filter(x => x.posten === t.id && x.depot === t.depot && x.datum <= t.verkaufDatum).reduce((s, x) => s + x.betrag, 0) * (t.stueckKauf ? t.stueck / t.stueckKauf : 0);
-        zrGewinn = t.erloes - anfang + div; zrProzent = anfang > 0 ? zrGewinn / anfang : null;
+        const kb = t.verkaufDatum > zr.bis ? R.kursAm(Z.daten, t.wp, zr.bis) : null;   // erst nach dem Zeitraum verkauft: Wert am Ende des Zeitraums
+        zrGewinn = (t.verkaufDatum > zr.bis ? t.stueck * (kb ? kb.kurs : t.kosten / t.stueck) : t.erloes) - anfang + div; zrProzent = anfang > 0 ? zrGewinn / anfang : null;
       }
       return { ...t, abgaben, wert, gewinn, gesamt, jahre, zrGewinn, zrProzent, verkauft: true,
         prozent: t.kosten ? gewinn / t.kosten : 0, gesamtProzent: t.kosten ? gesamt / t.kosten : 0,
@@ -1099,7 +1105,7 @@
       { id: 'gesamtEur', t: 'Gesamt €', tip: mitV ? 'Was unterm Strich bei diesem Kauf herausgekommen ist: Erlös (bzw. heutiger Wert) minus Kaufwert, plus Dividenden, minus Steuern und Gebühren.' : 'Was unterm Strich bei diesem Kauf herausgekommen ist: heutiger Wert minus Kaufwert, plus Dividenden, minus Steuern und Gebühren.', z: 1, w: r => r.gesamt, a: r => eur(r.gesamt, true), k: r => farbe(r.gesamt) },
       { t: 'Gesamt %', tip: TIPP.gesamtProz, z: 1, pc: 1, w: r => r.gesamtProzent, a: r => proz(r.gesamtProzent), k: r => farbe(r.gesamt) },
       { t: 'p. a.', tip: 'Wie viel Prozent dieser Kauf im Durchschnitt pro Jahr gebracht hat – Dividenden eingerechnet.\nErst ab 1 Jahr Haltedauer.', z: 1, w: r => r.proJahr, a: r => proz(r.proJahr), k: r => farbe(r.proJahr || 0) },
-      { t: 'Zeitraum €', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum (bei späterem Kauf ab dem Kaufdatum).', z: 1, w: r => r.zrGewinn, a: r => r.zrGewinn == null ? '' : eur(r.zrGewinn, true), k: r => farbe(r.zrGewinn || 0) },
+      { t: 'Zeitraum €', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum (bei späterem Kauf ab dem Kaufdatum).\nLeer = du hattest diese Stücke im Zeitraum nicht.', z: 1, w: r => r.zrGewinn, a: r => r.zrGewinn == null ? '' : eur(r.zrGewinn, true), k: r => farbe(r.zrGewinn || 0) },
       { t: 'Zeitraum %', tip: 'Gewinn dieses Kaufs im gewählten Zeitraum in Prozent.', z: 1, pc: 1, w: r => r.zrProzent, a: r => proz(r.zrProzent), k: r => farbe(r.zrGewinn || 0) },
       { t: 'Haltedauer', tip: mitV ? 'Wie lange du die Stücke aus diesem Kauf hattest (bis zum Verkauf) bzw. schon hast.' : 'Wie lange du die Stücke aus diesem Kauf schon hast.', z: 1, pc: 1, w: r => r.jahre, a: r => dauer(r.jahre) }
     ];
