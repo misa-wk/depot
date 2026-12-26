@@ -536,3 +536,4 @@ tr.wl-aktiv td:first-child { box-shadow: inset 3px 0 0 var(--akzent); }
 a.ez:hover { border-color: var(--akzent); }
 .ez-info { background: var(--flaeche); font-size: 13px; padding: 4px 10px; }
 .ez-info[hidden] { display: none; }
+.el-gold { color: var(--gold); }

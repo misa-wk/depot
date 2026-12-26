@@ -280,7 +280,7 @@
       const aktiv = a.ebene === h.ebene && a.zeitraum === h.zeitraum, auf = n && n.richtung > 0;
       return `<button type="button" class="el-h${aktiv ? ' aktiv' : ''}" data-h="${i}" aria-pressed="${aktiv}" title="Im Chart anzeigen">
         <span class="el-h-kopf">${h.name} <span class="leise klein">${h.unter}</span></span>
-        ${n ? `<b class="${auf ? 'plus' : 'minus'}">${auf ? '▲ Zielzone oberhalb' : '▼ Zielzone unterhalb'}</b>
+        ${n ? `<b class="${ab.lage === 'in' ? (auf ? 'el-gold' : 'plus') : ab.lage === 'vorbei' ? 'leise' : auf ? 'plus' : 'minus'}">${ab.lage === 'in' ? `● Kurs in der ${auf ? 'Verkaufszone' : 'Kaufzone'}` : ab.lage === 'vorbei' ? 'Zielzone schon durchlaufen' : auf ? '▲ Zielzone oberhalb' : '▼ Zielzone unterhalb'}</b>
           <span>Zone ${fmt(n.zone[0])} – ${fmt(n.zone[1])}</span>
           <span class="leise klein">${esc(ab.text)}</span>
           ${E.chance(n, kurs) != null ? `<span class="klein" title="Chance, dass der Kurs die Zone erreicht, bevor die Zählung falsch ist. Berechnet aus den Abständen zur Zone und zur Ungültig-Marke, an 86 Aktien nachgeprüft.">Chance rund <b>${E.chance(n, kurs)} %</b></span>` : ''}
@@ -288,8 +288,11 @@
           <span class="el-inv-t klein">Falsch ${n.inv.preis < kurs ? 'unter' : 'über'} ${fmt(n.inv.preis)}</span>${E.wackelig(n, kurs) ? '<span class="el-warn klein">⚠ sehr unsicher, die Marke liegt direkt am Kurs</span>' : ''}${wie ? `<span class="leise klein">dieselbe Zählung wie ${wie.h.wort}</span>` : ''}`
         : `<b class="leise">${z ? 'Richtung offen' : 'Keine klare Zählung'}</b><span class="leise klein">${z ? 'Das Muster ist abgeschlossen, eine Zielzone gibt es nicht.' : 'Hier passt kein Muster gut genug zu den Regeln.'}</span>`}</button>`;
     };
-    const mit = l.filter(x => x.n && !x.wie), r = mit.map(x => x.n.richtung), wort = x => x > 0 ? 'Anstieg' : 'Rückgang';
-    const fazit = !mit.length ? '' : mit.length < 2 ? '<b>Wenig Aussagekraft:</b> Es gibt hier nur eine auswertbare Zählung, also keinen Vergleich.' : r.every(x => x === r[0])
+    const alle = l.filter(x => x.n && !x.wie), drin = alle.filter(x => x.ab.lage === 'in'), mit = alle.filter(x => x.ab.lage === 'weg'), r = mit.map(x => x.n.richtung), wort = x => x > 0 ? 'Anstieg' : 'Rückgang';
+    // gleiche Zählung in mehreren Zeiträumen: alle nennen
+    const namen = x => [x, ...l.filter(y => y.wie === x && y.ab.lage === x.ab.lage)].map(y => y.h.wort).join(', ').replace(/, ([^,]*)$/, ' und $1');
+    const satz = drin.map(x => `${namen(x)} in der ${x.n.richtung > 0 ? 'Verkaufszone, dort erwartet die Methode einen Rückschlag' : 'Kaufzone, dort erwartet die Methode den nächsten Anstieg'}`).join('; ');
+    const fazit = !alle.length ? '' : drin.length ? `<b>Kurs in einer Zielzone:</b> ${satz}.${mit.length ? ` ${mit.map(x => `${x.n.richtung === drin[0].n.richtung ? 'Dagegen' : 'Passend dazu'} zeigt die Zählung ${namen(x)} auf einen ${wort(x.n.richtung)}.`).join(' ')}` : ''} Das ist eine Lesart der Methode, keine Vorhersage.` : !mit.length ? '<b>Zielzone schon durchlaufen:</b> Der Kurs hat dort nicht gedreht, die Zählung ist damit fraglich.' : mit.length < 2 ? '<b>Wenig Aussagekraft:</b> Es gibt hier nur eine auswertbare Zählung, also keinen Vergleich.' : r.every(x => x === r[0])
       ? `<b>Einheitliches Bild:</b> ${mit.length === 3 ? 'Alle drei Zeiträume' : 'Beide unterschiedlichen Zählungen'} zeigen auf einen ${wort(r[0])}. Das ist eine Lesart der Methode, keine Vorhersage.`
       : `<b>Uneinheitliches Bild:</b> ${mit.map(x => x.h.wort + ' ' + wort(x.n.richtung)).join(', ')}. Eine kürzere Bewegung kann gegen die größere laufen, eindeutig ist die Lage so aber nicht.`;
     box.innerHTML = `<div class="el-horizonte" style="--n:${l.length}">${l.map(karte).join('')}</div>${fazit ? `<p class="el-fazit">${fazit}</p>` : ''}`;
@@ -312,7 +315,7 @@
     }
     const zweite = zl.find(z => z !== prim && z.punkte.length >= 3 && z.alt !== prim.alt) || zl.find(z => z !== prim && z.punkte.length >= 3);
     const saetze = z => E.klartext(z, RECHNE_LOG, letzt, fmt);
-    const html = saetze(prim).map(x => x.art === 'erwartung' ? `<p><b class="${x.richtung > 0 ? 'plus' : 'minus'}">${esc(x.text)}</b></p>` : x.art === 'ungueltig' ? `<p class="el-inv-t">${esc(x.text)}</p>` : x.art === 'weit' ? `<p class="el-warn">⚠ ${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('');
+    const html = saetze(prim).map(x => x.art === 'erwartung' ? `<p><b class="${x.lage === 'in' ? (x.richtung > 0 ? 'el-gold' : 'plus') : x.lage === 'vorbei' ? 'leise' : x.richtung > 0 ? 'plus' : 'minus'}">${esc(x.text)}</b></p>` : x.art === 'ungueltig' ? `<p class="el-inv-t">${esc(x.text)}</p>` : x.art === 'weit' ? `<p class="el-warn">⚠ ${esc(x.text)}</p>` : `<p>${esc(x.text)}</p>`).join('');
     const titel = z => `${z.alt ? 'Alternative' : 'Hauptszenario'}${!z.auto && z.prozent != null ? ' (' + z.prozent + ' %)' : ''}`;
     box.innerHTML = `<h3>Einschätzung der App <span class="leise klein" title="Hauptszenario = die Zählung, die am besten zu den Regeln passt. Das heißt nicht, dass sie wahrscheinlicher eintrifft.">${esc(titel(prim))}${prim.auto ? '' : ' · eigene Zählung'}</span></h3>${html}
       ${zweite ? `<p class="leise el-k-alt"><b>${esc(titel(zweite))}:</b> ${esc(saetze(zweite).filter(x => x.art !== 'kurs' || x.lage === 'weg').map(x => x.text).join(' '))}</p>` : ''}

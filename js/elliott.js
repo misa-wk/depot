@@ -533,10 +533,14 @@
       : `Der Wert steckt in einer ${art}. Zuletzt endete Welle ${lab(m - 1)}, jetzt läuft Welle ${lab(m)}.` });
     if (n) {
       const F0 = fmt(n.zone[0]), F1 = fmt(n.zone[1]), ab = kurs != null ? abstand(n, kurs) : null, weit = !!(ab && ab.weit);
-      r.push({ art: 'erwartung', seite: n.seite, richtung: n.richtung, zone: n.zone, text: n.seite === 'kauf'
+      const lage = ab ? ab.lage : 'weg', weg = n.seite === 'kauf' ? 'Rückgang' : 'Anstieg', name = n.seite === 'kauf' ? 'Kaufzone' : 'Verkaufszone';
+      r.push({ art: 'erwartung', lage, seite: n.seite, richtung: n.richtung, zone: n.zone, text: lage === 'in'
+        ? `Der Kurs ist in der Zielzone ${F0} – ${F1} (${name}) angekommen. ${n.seite === 'kauf' ? 'Hier sollte nach der Methode der Rückgang enden und der nächste Anstieg beginnen.' : 'Hier sollte nach der Methode der Anstieg enden und ein Rückschlag folgen.'}`
+        : lage === 'vorbei' ? `Der erwartete ${weg} ist schon durch die Zielzone ${F0} – ${F1} (${name}) hindurchgelaufen, ohne dort zu drehen. Die Zählung ist damit fraglich.`
+        : n.seite === 'kauf'
         ? `Nach der Methode folgt ein Rückgang bis in die Zone ${F0} – ${F1}${weit ? '.' : ' (Kaufzone). Dort sollte dann der nächste Anstieg beginnen.'}`
         : `Nach der Methode folgt ein Anstieg bis in die Zone ${F0} – ${F1}${weit ? '.' : ' (Verkaufszone). Dort ist dann mit einem Rückschlag zu rechnen.'}` });
-      if (ab) r.push({ art: 'kurs', lage: ab.lage, text: ab.lage === 'weg' ? `Die Zone liegt ${ab.text}.` : ab.text });
+      if (lage === 'weg' && ab) r.push({ art: 'kurs', lage, text: `Die Zone liegt ${ab.text}.` });
       const ch = chance(n, kurs);
       if (ch != null) r.push({ art: 'chance', wert: ch, text: `Chance, dass der Kurs die Zone erreicht, bevor diese Sicht falsch ist: rund ${ch} %.` });
       if (weit) r.push({ art: 'weit', text: 'Achtung, die Zone ist sehr weit weg. Sie ist ein Rechenergebnis für ein mögliches Szenario über lange Zeit, kein Kauf- oder Verkaufsziel für heute.' });
