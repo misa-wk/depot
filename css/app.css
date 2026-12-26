@@ -523,3 +523,16 @@ tr.wl-aktiv td:first-child { box-shadow: inset 3px 0 0 var(--akzent); }
 .el-h > b { font-size: 16px; }
 .el-fazit { margin: 0 0 12px; }
 @media (max-width: 700px) { .el-horizonte { grid-template-columns: minmax(0, 1fr); } }
+/* Elliott-Spalte: Füllung = Nähe zur Zone (voll = drin), grün = Kaufzone, gold = Verkaufszone */
+.ez { display: inline-flex; align-items: baseline; gap: 6px; padding: 1px 8px; border-radius: 5px; border: 1px solid transparent; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--leise);
+  --f: 76,175,110; background: linear-gradient(to right, rgba(var(--f),var(--a,0)) var(--voll,0%), rgba(255,255,255,.04) var(--voll,0%)); }
+.ez.verkauf { --f: 216,179,90; }
+.ez small { font-size: 10.5px; opacity: .7; }
+.ez.in { --a: .95; color: #0d0d0d; font-weight: 600; }
+.ez.nah { --a: .32; color: var(--text); border-color: rgb(var(--f)); }
+.ez.mittel { --a: .18; color: var(--text); }
+.ez.weit { --a: .1; }
+.ez.leer { background: none; padding: 1px 2px; }
+a.ez:hover { border-color: var(--akzent); }
+.ez-info { background: var(--flaeche); font-size: 13px; padding: 4px 10px; }
+.ez-info[hidden] { display: none; }

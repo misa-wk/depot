@@ -193,7 +193,7 @@
   // Ansicht: { name, spalten: [sichtbare Spalten-IDs in Reihenfolge], sort?: {id, auf} }. Gespeichert je Gerät (localStorage).
   const ANSICHT_VORLAGEN = {
     best: [
-      { name: 'Kurz', spalten: ['Wertpapier', 'Stück', 'Kurs', 'Tag', 'Wert', 'Gewinn €', 'Gewinn %', 'Anteil'], sort: { id: 'Wert', auf: false } },
+      { name: 'Kurz', spalten: ['Wertpapier', 'elliott', 'Stück', 'Kurs', 'Tag', 'Wert', 'Gewinn €', 'Gewinn %', 'Anteil'], sort: { id: 'Wert', auf: false } },
       { name: 'Zeitraum', spalten: ['Wertpapier', 'Wert', 'zrVon', 'zrZu', 'zrAb', 'zrDiv', 'zrGewinn', 'zrProz'], sort: { id: 'zrGewinn', auf: false } },
       { name: 'Performance', spalten: ['Wertpapier', 'Kosten', 'Wert', 'Dividenden', 'realisiert', 'ergebnis', 'ergebnisProz', 'izf', 'ttwror'], sort: { id: 'ergebnis', auf: false } },
       { name: 'Kosten & Steuern', spalten: ['Wertpapier', 'Käufe', 'Kosten', 'kaufgeb', 'abgaben', 'Dividenden', 'realisiert'], sort: { id: 'kaufgeb', auf: false } }
@@ -941,10 +941,11 @@
     const fw = (k, t, tip) => `<button data-bfilter="${k}" class="${filter === k ? 'aktiv' : ''}" title="${tip}">${t} <span class="leise">${k === 'offen' ? offen.length : k === 'zu' ? zu.size : offen.length + zu.size}</span></button>`;
     inhalt().innerHTML = `<div class="zeile"><h1 style="margin:0">Wertpapiere</h1><span class="leise zw-info">am ${datumDE(Z.stichtag)}</span>
       <div class="zeitwahl" style="margin:0"><span class="leise klein zw-titel">Bestand</span>${fw('offen', 'Offen', 'Wertpapiere, die du heute noch besitzt')}${fw('zu', 'Geschlossen', 'Wertpapiere, die du komplett verkauft hast – Bestand 0')}${fw('alle', 'Alle', 'Offene und geschlossene Positionen')}</div>
-      <div id="ansichtLeiste"></div><button id="wpNeu" style="margin-left:auto" title="Neues Wertpapier mit ISIN, Kürzel und Klassifizierung anlegen">＋ Wertpapier</button></div>
+      <div id="ansichtLeiste"></div><button type="button" id="ezInfo" class="ez-info" title="Elliott-Wellen: Klick sortiert die Tabelle so, dass die Werte in oder nah an einer Zone oben stehen"></button><button id="wpNeu" style="margin-left:auto" title="Neues Wertpapier mit ISIN, Kürzel und Klassifizierung anlegen">＋ Wertpapier</button></div>
       ${zeitwahlHtml()}
       ${tabelle('best', [
         { t: 'Wertpapier', tip: TIPP.wertpapier, w: r => wpName(r.wp), a: r => esc(wpName(r.wp)) + (r.altbestand ? '<span class="marke-alt" title="Kauf vor 2009: Kursgewinne steuerfrei">Altbestand</span>' : '') + (r.ohneKurs && !r.geschlossen ? '<span class="marke-leise">ohne Kurs</span>' : '') + (r.geschlossen ? '<span class="marke-leise" title="Letzte Buchung: ' + datumDE(r.letzter) + '">geschlossen</span>' : ''), k: r => r.geschlossen ? 'name leise' : 'name' },
+        { id: 'elliott', t: 'Elliott', tip: 'Wie nah ist der Kurs an einer Zone, in der nach der Elliott-Wellen-Methode eine Wende erwartet wird?\n\n● In Kaufzone / In Verkaufszone: Der Kurs liegt jetzt drin.\n▼ 3 % bis Kauf: Der Kurs müsste noch 3 % fallen, dann beginnt die Kaufzone.\n▲ 3 % bis Verkauf: Der Kurs müsste noch 3 % steigen, dann beginnt die Verkaufszone.\n\nKräftig = drin, farbiger Rand = bis 5 % entfernt, blass = bis 15 %, grau = weiter weg.\nGezeigt wird der Zeitraum (kurz, mittel, lang), dessen Zone am nächsten liegt. Deine eigene Zählung geht vor.\n\nNur zur Orientierung, kein Kauf- oder Verkaufssignal.', w: r => r.geschlossen ? null : ElliottAnsicht.signal(Z, r.wp).wert, a: r => r.geschlossen ? '' : `<span data-ez="${r.wp}">${ElliottAnsicht.signalHtml(Z, r.wp, esc)}</span>` },
         { t: 'Depot', tip: TIPP.depot, pc: 1, w: r => [...r.depots].map(depotName).join(', ') },
         { t: 'Stück', tip: TIPP.stueck, z: 1, w: r => r.stueck, a: r => stk(r.stueck) },
         { id: 'Einstand', t: 'Kaufkurs Ø', tip: TIPP.kaufkursO, z: 1, pc: 1, w: r => r.kaufkurs, a: r => r.geschlossen ? '' : eur(r.kaufkurs) },
@@ -973,17 +974,32 @@
         { id: 'zrDiv', t: 'Dividenden im Zeitraum', tip: 'Im Zeitraum erhaltene Ausschüttungen (netto).' + zrTxt, z: 1, pc: 1, aus: 1, w: r => r.zr.div, a: r => r.zr.div ? eur(r.zr.div) : '' },
         { id: 'zrIzf', t: 'IZF im Zeitraum', tip: TIPP.izf + zrTxt, z: 1, aus: 1, w: r => r.zrKz.izf, a: r => proz(r.zrKz.izf), k: r => farbe(r.zrKz.izf || 0) },
         { id: 'zrTtwror', t: 'TTWROR im Zeitraum', tip: TIPP.ttwror + zrTxt, z: 1, aus: 1, w: r => r.zrKz.ttwror, a: r => proz(r.zrKz.ttwror), k: r => farbe(r.zrKz.ttwror || 0) }
-      ], best, { sort: { i: 7, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
-        fuss: ['Summe', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz(kosten ? (summe - kosten) / kosten : null), k: farbe(summe - kosten) }, fussZahl(div), posten, '',
+      ], best, { sort: { i: 8, auf: false }, klick: r => '#wp/' + r.wp, fuellen: true,
+        fuss: ['Summe', '', '', '', '', '', heuteSumme ? fussZahl(heuteSumme) : '', fussZahl(kosten), fussZahl(summe), fussZahl(summe - kosten), { a: proz(kosten ? (summe - kosten) / kosten : null), k: farbe(summe - kosten) }, fussZahl(div), posten, '',
           fussZahl(summe - kosten + div + abg), { a: proz(kosten ? (summe - kosten + div + abg) / kosten : null), k: farbe(summe - kosten + div + abg) }, ...kzFuss(kzSumme), fussZahl(abg), fussZahl(geb), fussZahl(real), fussZahl(erg), '',
           fussZahl(zrG), { a: proz(zrBasis > 0 ? zrG / zrBasis : null), k: farbe(zrG) }, fussZahl(zrSum('wertVon')), fussZahl(zrSum('zu')), fussZahl(zrSum('ab')), fussZahl(zrSum('div')),
           { a: proz(zrKzSumme.izf), k: farbe(zrKzSumme.izf || 0) }, { a: proz(zrKzSumme.ttwror), k: farbe(zrKzSumme.ttwror || 0) }] })}
       <p class="leise klein">Fahre mit der Maus über einen Spaltenkopf, um zu sehen, was die Zahl bedeutet. Die Spalten „… im Zeitraum“ richten sich nach den Zeitraum-Knöpfen oben; die übrigen gelten seit dem Kauf. Weitere Spalten und die Reihenfolge über ⚙ oben rechts in der Tabelle oder durch Ziehen der Spaltenköpfe.</p>`;
     document.getElementById('ansichtLeiste').outerHTML = ansichtenHtml('best');   // erst nach der Tabelle: braucht deren Spaltenliste
     $('#wpNeu').onclick = () => wpDialog(null, wp => { location.hash = '#wp/' + wp.id; });
+    elliottSpalte(best.filter(b => !b.geschlossen).map(b => b.wp));
     ansichtenVerbinden();
     document.querySelectorAll('[data-bfilter]').forEach(b => b.onclick = () => { localStorage.setItem('depot.bestFilter', b.dataset.bfilter); bestaende(); });
     zeitwahlVerbinden(); tabellenVerbinden();
+  }
+
+  /** Elliott-Spalte: Zeile über der Tabelle füllen und fehlende Zählungen im Hintergrund nachholen (nur wenn die Spalte zu sehen ist) */
+  function elliottSpalte(ids) {
+    const info = $('#ezInfo'), da = !!document.querySelector('[data-ez]');
+    info.hidden = !da; if (!da) return;
+    const summe = () => { const i = $('#ezInfo'); if (i) i.innerHTML = 'Elliott: ' + ElliottAnsicht.signalSumme(Z, ids); };
+    summe();
+    info.onclick = () => { Z.sort.best = { id: 'elliott', auf: false }; zeigen(); };
+    ElliottAnsicht.signaleLaden({ Z, esc, meldung, fehlerZeigen, inhalt, neueId }, ids, {
+      warten: () => kurseLaufen,
+      zelle: id => { document.querySelectorAll(`[data-ez="${id}"]`).forEach(x => { x.innerHTML = ElliottAnsicht.signalHtml(Z, id, esc); }); summe(); },
+      fertig: () => { if ($('#ezInfo') && Z.sort.best && Z.sort.best.id === 'elliott') { zeigen.gleicheSeite = true; zeigen(); zeigen.gleicheSeite = false; } }
+    });
   }
 
   /** Gewinn eines Postens im Zeitraum */

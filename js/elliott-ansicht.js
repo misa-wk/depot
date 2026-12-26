@@ -254,19 +254,23 @@
 
   /** Automatische Hauptzählung je Zeithorizont; unabhängig von der gewählten Ansicht und nicht gespeichert */
   function horizonteRechnen() {
-    const log = RECHNE_LOG, m = S.horizonte;
-    if (m && m.reihe === S.reihe && m.log === log) return m.liste;
-    const E = EL(), t = S.reihe.t, tE = t[t.length - 1], jahre = (tE - t[0]) / 365.25, kurs = S.reihe.c[S.reihe.c.length - 1];
+    const m = S.horizonte;
+    if (m && m.reihe === S.reihe) return m.liste;
+    const liste = horizonteFuer(S.reihe);
+    S.horizonte = { reihe: S.reihe, liste };
+    return liste;
+  }
+  function horizonteFuer(reihe) {
+    const log = RECHNE_LOG, E = EL(), t = reihe.t, tE = t[t.length - 1], jahre = (tE - t[0]) / 365.25, kurs = reihe.c[reihe.c.length - 1];
     const liste = HORIZONTE.filter(h => jahre >= h.mind).map(h => {
       let z = null;
-      try { z = E.autoZaehlen(E.kerzen(S.reihe, h.ebene), log, { tStart: h.zeitraum === 'alles' ? -Infinity : tE - parseFloat(h.zeitraum) * 365.25 }).find(x => !x.alt) || null; } catch (e) { console.error(e); }
+      try { z = E.autoZaehlen(E.kerzen(reihe, h.ebene), log, { tStart: h.zeitraum === 'alles' ? -Infinity : tE - parseFloat(h.zeitraum) * 365.25 }).find(x => !x.alt) || null; } catch (e) { console.error(e); }
       const n = z ? E.naechste(z, log) : null;
       return { h, z, n, ab: n ? E.abstand(n, kurs) : null, kurs };
     });
     // dieselbe Zählung in zwei Zeiträumen ist keine zweite Bestätigung
     const sig = x => x.z && x.z.punkte.map(p => datum(p.t).slice(0, 7) + p.p).join();
     liste.forEach((x, i) => { x.wie = x.z ? liste.slice(0, i).find(y => sig(y) === sig(x)) || null : null; });
-    S.horizonte = { reihe: S.reihe, log, liste };
     return liste;
   }
   function horizonteZeigen() {
@@ -593,5 +597,102 @@
   let rT = null;
   addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if ($('#elChart') && S.k.length) { chartZeichnen(); indikatorenZeigen(); } }, 200); });
 
-  global.ElliottAnsicht = { zeigen, speicher, speichern };
+  // ---------- Signal-Spalte bei den Wertpapieren: wie nah ist der Kurs an einer Zielzone? ----------
+  // Gezählt wird je Wertpapier wie auf der Elliott-Seite (drei Zeiträume, eigene Hauptzählung geht vor), höchstens zweimal am Tag und
+  // nur auf diesem Gerät gemerkt. Der Abstand selbst folgt bei jedem Anzeigen dem aktuellen Depotkurs.
+  const SIG_STUNDEN = 12, SIG_NAH = 0.05, SIG_MITTEL = 0.15;
+  const sig = { profil: null, d: {}, lauf: 0, laeuft: false };
+  const sigSchluessel = p => 'depot.elliott.signale1.' + p;
+  function sigSpeicher(Z) {
+    if (sig.profil !== Z.profil.id) {
+      sig.profil = Z.profil.id; sig.lauf++; sig.laeuft = false;
+      try { sig.d = JSON.parse(localStorage.getItem(sigSchluessel(sig.profil))) || {}; } catch { sig.d = {}; }
+    }
+    return sig.d;
+  }
+  const eurKurs = (Z, id) => { const k = Z.daten.kurse[id]; return k && k.c.length ? k.c[k.c.length - 1] : null; };
+  /** Bewertung für ein Wertpapier: { art: 'in'|'nah'|'mittel'|'weit'|'vorbei'|'keine'|'laedt', wert (zum Sortieren), … } */
+  function signal(Z, id) {
+    const s = sigSpeicher(Z)[id];
+    if (!s) return { art: 'laedt', wert: null };
+    if (!s.l.length) return { art: 'keine', wert: null, s };
+    const jetzt = eurKurs(Z, id), kurs = s.kurs * (s.eur && jetzt ? jetzt / s.eur : 1);
+    const l = s.l.map(x => {
+      const kauf = x.seite === 'kauf', nah = kauf ? x.zone[1] : x.zone[0];
+      const falsch = x.unten ? kurs < x.inv : kurs > x.inv, lage = falsch ? 'falsch' : EL().abstand(x, kurs).lage;
+      return { ...x, kauf, lage, dist: lage === 'in' ? 0 : Math.abs(nah / kurs - 1), unsicher: Math.abs(x.inv / kurs - 1) < 0.02 };
+    });
+    const eigen = l.find(x => x.eigen && x.lage !== 'falsch');
+    // am dringendsten zuerst; bei Gleichstand der längere Zeitraum (steht vorn)
+    const rang = x => x.lage === 'in' ? -1 : x.lage === 'weg' ? x.dist : 1e6;
+    const b = eigen || l.filter(x => x.lage !== 'falsch').sort((x, y) => rang(x) - rang(y))[0];
+    if (!b) return { art: 'keine', wert: null, s, l, kurs, hinfaellig: true };
+    const art = b.lage === 'in' ? 'in' : b.lage === 'vorbei' ? 'vorbei' : b.dist <= SIG_NAH ? 'nah' : b.dist <= SIG_MITTEL ? 'mittel' : 'weit';
+    return { art, wert: art === 'vorbei' ? -1000 : -b.dist, b, s, l, kurs };
+  }
+  const pz1 = v => new Intl.NumberFormat('de-DE', { minimumFractionDigits: v < 0.1 ? 1 : 0, maximumFractionDigits: v < 0.1 ? 1 : 0 }).format(v * 100) + ' %';
+  const SIG_WARNUNG = 'Lesart der Elliott-Methode, kein Kauf- oder Verkaufssignal: In der Rückrechnung an 86 Aktien traf sie nicht öfter ein als der Zufall.';
+  function signalHtml(Z, id, e) {
+    const g = signal(Z, id);
+    if (g.art === 'laedt') return '<span class="ez leer">…</span>';
+    const zeile = x => `${x.wort}: ${x.kauf ? 'Kaufzone' : 'Verkaufszone'} ${fmt(x.zone[0])} – ${fmt(x.zone[1])}, ${x.lage === 'in' ? 'Kurs liegt drin' : x.lage === 'falsch' ? 'Zählung hinfällig' : x.lage === 'vorbei' ? 'Kurs ist schon hindurch' : pz1(x.dist) + (x.kauf ? ' tiefer' : ' höher')}`;
+    const ziel = '#elliott/' + encodeURIComponent('wp:' + id), wae = g.s.waehrung;
+    if (g.art === 'keine') return `<a class="ez leer" href="${ziel}" onclick="event.stopPropagation()" title="${e(g.s.fehler ? 'Keine Kurse für die Zählung: ' + g.s.fehler : g.hinfaellig ? 'Der Kurs hat die bisherige Zählung widerlegt. Beim nächsten Zählen sucht die App eine neue.' : 'Hier passt zurzeit kein Wellenmuster gut genug, deshalb gibt es keine Zone.')}">–</a>`;
+    const b = g.b, z = b.kauf ? 'Kauf' : 'Verkauf';
+    const text = g.art === 'in' ? `● In ${b.kauf ? 'Kaufzone' : 'Verkaufszone'}` : g.art === 'vorbei' ? 'Zone vorbei' : `${b.kauf ? '▼' : '▲'} ${pz1(b.dist)} bis ${z}`;
+    const tip = `${b.kauf ? 'Kaufzone' : 'Verkaufszone'} ${fmt(b.zone[0])} – ${fmt(b.zone[1])} ${wae}, Kurs ${fmt(g.kurs)} ${wae}\n`
+      + (b.kauf ? 'Hier würde nach der Methode ein Rückgang enden und der nächste Anstieg beginnen.' : 'Hier würde nach der Methode ein Anstieg enden und ein Rückschlag folgen.')
+      + `\nFalsch, wenn der Kurs ${b.unten ? 'unter' : 'über'} ${fmt(b.inv)} ${b.unten ? 'fällt' : 'steigt'}.${b.unsicher ? ' Diese Marke liegt direkt am Kurs, also sehr unsicher.' : ''}`
+      + `\n\n${g.l.map(zeile).join('\n')}\n\n${SIG_WARNUNG}\nKlick öffnet die Elliott-Analyse.`;
+    const voll = g.art === 'in' ? 100 : g.art === 'vorbei' ? 0 : Math.round(Math.max(0, 1 - b.dist / 0.3) * 100);
+    return `<a class="ez ${g.art} ${b.kauf ? 'kauf' : 'verkauf'}" style="--voll:${voll}%" href="${ziel}" onclick="event.stopPropagation()" title="${e(tip)}">${text}<small>${b.kurz}</small></a>`;
+  }
+  /** Übersicht über der Tabelle: wie viele Werte in einer Zone oder nah dran sind */
+  function signalSumme(Z, ids) {
+    const g = ids.map(id => signal(Z, id)), n = a => g.filter(x => x.art === a).length, offen = n('laedt');
+    return (n('in') || n('nah') || !offen ? `<b>${n('in')}</b> in einer Zone · <b>${n('nah')}</b> nah dran (bis 5 %)` : '') + (offen ? ` <span class="leise">· ${offen} werden noch gezählt …</span>` : '');
+  }
+  async function signalRechnen(ctx, id) {
+    const key = 'wp:' + id, Z = ctx.Z, vorher = S.reihen.has(key), E = EL();
+    try {
+      const r = await reiheLaden(key), kurs = r.c[r.c.length - 1], l = [];
+      // unten: die Zählung ist falsch, wenn der Kurs UNTER die Marke fällt (sie kann auch hinter der Zone liegen)
+      const dazu = (n, z, wort, kurz, eigen) => { const p = z.punkte[z.punkte.length - 1].p, inv = n.inv.preis; l.push({ wort, kurz, eigen: eigen ? 1 : 0, seite: n.seite, zone: n.zone, inv, unten: Math.abs(inv / p - 1) < 1e-6 ? n.richtung > 0 : inv < p }); };
+      const ent = S.daten && S.daten.werte[key];
+      const ez = ent && ent.zaehlungen.filter(z => !z.auto && !z.alt && z.punkte.length >= 2 && (!z.waehrung || z.waehrung === r.waehrung)).pop();
+      if (ez && !E.regeln(ez, RECHNE_LOG).some(x => x.stufe === 'hart' && !x.ok)) { const n = E.naechste(ez, RECHNE_LOG); if (n) dazu(n, ez, 'Eigene Zählung', 'eigene', true); }
+      horizonteFuer(r).forEach(x => { if (x.n && !x.wie) dazu(x.n, x.z, x.h.name, { Langfristig: 'lang', Mittelfristig: 'mittel', Kurzfristig: 'kurz' }[x.h.name]); });
+      // Bezug zum Depotkurs in Euro nur, wenn er mindestens so aktuell ist wie der gezählte Verlauf
+      const k = Z.daten.kurse[id], frisch = k && k.d.length && k.d[k.d.length - 1] >= r.t[r.t.length - 1];
+      return { zeit: Date.now(), kurs, eur: frisch ? eurKurs(Z, id) : null, waehrung: r.waehrung, l };
+    } catch (e) { return { zeit: Date.now(), l: [], fehler: e.message }; }
+    finally { if (!vorher && S.key !== key) S.reihen.delete(key); }   // die langen Verläufe nicht alle im Speicher halten
+  }
+  /** Fehlende und veraltete Werte im Hintergrund zählen; je Ergebnis die Zelle auffrischen, am Ende fertig() */
+  async function signaleLaden(ctx, ids, { warten, zelle, fertig }) {
+    const d = sigSpeicher(ctx.Z);
+    const alt = id => { const s = d[id]; if (!s) return true; const h = (Date.now() - s.zeit) / 36e5; return h > (s.fehler || !s.eur ? 1 : SIG_STUNDEN) || (h > 1 && signal(ctx.Z, id).hinfaellig); };
+    const offen = ids.filter(alt);
+    if (sig.laeuft || !offen.length) return;
+    sig.laeuft = true; const nr = ++sig.lauf, gilt = () => nr === sig.lauf && ctx.Z.profil && ctx.Z.profil.id === sig.profil;
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    try {
+      for (let i = 0; i < 60 && warten(); i++) await pause(500);   // erst die laufende Kursabfrage abwarten
+      if (!gilt()) return;
+      try { await speicher(ctx); } catch { S.daten = S.daten || null; }
+      if (!gilt() || !S.daten) return;
+      const arbeiter = async () => {
+        while (offen.length && gilt()) {
+          const id = offen.shift(), e = await signalRechnen(ctx, id);
+          if (!gilt()) return;
+          if (!(e.fehler && d[id] && d[id].l.length)) d[id] = e;   // ohne Netz den letzten Stand behalten
+          zelle(id); await pause(20);
+        }
+      };
+      await Promise.all([arbeiter(), arbeiter(), arbeiter()]);
+      if (gilt()) { try { localStorage.setItem(sigSchluessel(sig.profil), JSON.stringify(d)); } catch { } }
+    } finally { if (nr === sig.lauf) { sig.laeuft = false; if (gilt()) fertig(); } }
+  }
+
+  global.ElliottAnsicht = { zeigen, speicher, speichern, signal, signalHtml, signalSumme, signaleLaden };
 })(window);
